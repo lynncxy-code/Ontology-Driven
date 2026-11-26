@@ -5,6 +5,8 @@ import math
 
 from coord_transform import apply_transform, build_ue_matrix, canonical_to_ue, invert_affine
 
+from scene_presentation.service import environment_projection
+
 from .routes import find_project_route, runtime_route_projection
 
 
@@ -372,4 +374,7 @@ def build_runtime_projection(project, config, catalog, revision):
         "resources": _selected_resources(project, config, catalog, projected_route),
         "runtime_route": projected_route,
         "available_routes": available_routes,
+        # 4.7 NEW-15: own revision; deliberately outside runtime_token so a
+        # lighting change never re-applies roaming, and vice versa.
+        "environment": environment_projection(project),
     }

@@ -39,15 +39,40 @@ class SceneInteractionConflictError(RuntimeError):
     pass
 
 
+RUNTIME_ONLINE_SECONDS = 6.0
+# A UE run that has not sent a heartbeat for this long leaves the summary (4.7 D35).
+RUNTIME_SUMMARY_SECONDS = 10.0
+_RUN_RETENTION_SECONDS = 600.0
+_RUN_ID_MAX_LENGTH = 64
+
+
+def normalize_run_id(value):
+    """``X-OntoTwin-UE-Run-Id``: one random id per UE program start.
+
+    Old UE builds send nothing; they share the "unknown" slot ``""`` and keep
+    the previous last-writer-wins behaviour.
+    """
+    text = str(value or "").strip()
+    if not text or len(text) > _RUN_ID_MAX_LENGTH:
+        return ""
+    if not all(ch.isalnum() or ch in "-_" for ch in text):
+        return ""
+    return text
+
+
 class RuntimeStatusRegistry:
+    """Ephemeral UE heartbeats, recorded per dataset and per UE run."""
+
     def __init__(self):
         self._lock = threading.RLock()
         self._by_project = {}
 
-    def report(self, project_id, payload, ue_project):
+    def report(self, project_id, payload, ue_project, run_id=""):
         normalized = validate_runtime_status(payload)
         now = time.time()
+        run_id = normalize_run_id(run_id)
         normalized["project_id"] = project_id
+        normalized["run_id"] = run_id
         normalized["ue_project_id"] = (ue_project or {}).get("id", "")
         normalized["ue_project_name"] = (ue_project or {}).get("name", "")
         normalized["last_seen_at"] = datetime.datetime.fromtimestamp(
@@ -56,20 +81,40 @@ class RuntimeStatusRegistry:
         normalized["online"] = True
         normalized["_seen_epoch"] = now
         with self._lock:
-            self._by_project[project_id] = normalized
-        return self.get(project_id)
+            runs = self._by_project.setdefault(project_id, {})
+            runs[run_id] = normalized
+            for key in [key for key, item in runs.items()
+                        if key != run_id and now - item["_seen_epoch"] > _RUN_RETENTION_SECONDS]:
+                del runs[key]
+            return self._view(normalized, now)
 
-    def get(self, project_id):
-        with self._lock:
-            value = copy.deepcopy(self._by_project.get(project_id))
-        if not value:
-            return None
+    @staticmethod
+    def _view(value, now=None):
+        value = copy.deepcopy(value)
         seen = value.pop("_seen_epoch", 0)
-        value["online"] = (time.time() - seen) <= 6.0
+        value["online"] = ((now or time.time()) - seen) <= RUNTIME_ONLINE_SECONDS
         if not value["online"] and value.get("runtime_state") != "offline":
             value["reported_runtime_state"] = value.get("runtime_state")
             value["runtime_state"] = "offline"
         return value
+
+    def get(self, project_id):
+        """The most recent heartbeat of any UE run (previous single-slot view)."""
+        with self._lock:
+            runs = self._by_project.get(project_id) or {}
+            latest = max(runs.values(), key=lambda item: item["_seen_epoch"], default=None)
+            return self._view(latest) if latest else None
+
+    def list_recent(self, project_id, window=RUNTIME_SUMMARY_SECONDS):
+        """Every UE run seen within ``window`` seconds, ordered by run id."""
+        now = time.time()
+        with self._lock:
+            runs = self._by_project.get(project_id) or {}
+            items = [
+                self._view(item, now) for _, item in sorted(runs.items())
+                if now - item["_seen_epoch"] <= window
+            ]
+        return items
 
 
 _RUNTIME_STATUS = RuntimeStatusRegistry()
@@ -78,6 +123,11 @@ _RUNTIME_STATUS = RuntimeStatusRegistry()
 def get_runtime_status(project_id):
     """Read the latest ephemeral UE heartbeat for a project."""
     return _RUNTIME_STATUS.get(project_id) if project_id else None
+
+
+def list_runtime_statuses(project_id):
+    """Recently seen UE runs for a project (4.7 D35 multi-UE summary)."""
+    return _RUNTIME_STATUS.list_recent(project_id) if project_id else []
 
 
 class SceneInteractionService:
@@ -517,11 +567,13 @@ class SceneInteractionService:
             "last_client_status": self.runtime_status.get(project.get("id")),
         }
 
-    def report_runtime(self, payload, ue_project, project_id=None):
+    def report_runtime(self, payload, ue_project, project_id=None, run_id=""):
         project = self._project(project_id)
         result = {
             "status": "ok",
-            "runtime_status": self.runtime_status.report(project.get("id"), payload, ue_project),
+            "runtime_status": self.runtime_status.report(
+                project.get("id"), payload, ue_project, run_id
+            ),
         }
         command = realtime_control_for_heartbeat(project.get("id"))
         if command:

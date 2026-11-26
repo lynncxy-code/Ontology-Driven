@@ -1,0 +1,39 @@
+/* 4.7 NEW-15 环境页（interaction.html?feature=environment），沿用 ontotwin-ui 的黑白灰 token。 */
+.env-workspace{flex:1;min-height:0;overflow:auto;background:var(--bg-2)}
+.env-console{max-width:1120px;margin:0 auto;padding:var(--s6)}
+.env-topbar{display:flex;align-items:flex-start;justify-content:space-between;gap:var(--s4);margin-bottom:var(--s5)}
+.env-eyebrow{font-size:var(--t-md);font-weight:600;color:var(--ink)}
+.env-lead{margin:var(--s1) 0 0;color:var(--ink-2);font-size:var(--t-sm)}
+.env-actions{display:flex;align-items:center;gap:var(--s2);flex-wrap:wrap;justify-content:flex-end}
+.env-save-state,.env-revision,.env-muted{font-size:var(--t-xs);color:var(--ink-3)}
+.env-save-state.dirty{color:var(--warn)}
+.env-grid{display:grid;grid-template-columns:minmax(0,3fr) minmax(0,2fr);gap:var(--s4);align-items:start}
+.env-card{background:var(--bg);border:1px solid var(--line);border-radius:var(--r-lg);padding:var(--s5)}
+.env-card-head{display:flex;align-items:center;justify-content:space-between}
+.env-card-title{margin:0 0 var(--s3);font-size:var(--t-base);font-weight:600}
+.env-card-head .env-card-title{margin-bottom:0}
+.env-gap{margin-top:var(--s6)}
+.env-presets{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:var(--s2)}
+.env-preset{display:flex;flex-direction:column;gap:var(--s1);text-align:left;padding:var(--s3);border:1px solid var(--line-2);border-radius:var(--r-md);background:var(--bg);color:var(--ink);cursor:pointer;transition:background .15s,border-color .15s}
+.env-preset:hover{background:var(--bg-3)}
+.env-preset.active{border-color:var(--ink);box-shadow:inset 0 0 0 1px var(--ink)}
+.env-preset:focus-visible{outline:none;box-shadow:0 0 0 3px rgba(26,26,26,.12)}
+.env-preset-name{font-weight:600;font-size:var(--t-base)}
+.env-preset-hint{font-size:var(--t-xs);color:var(--ink-2);line-height:1.45}
+.env-param{margin-bottom:var(--s4)}
+.env-param-head{display:flex;justify-content:space-between;align-items:baseline;margin-bottom:var(--s1)}
+.env-param-head label{font-weight:500}
+.env-value{font-variant-numeric:tabular-nums;color:var(--ink-2);font-size:var(--t-sm)}
+.env-param input[type=range]{width:100%;accent-color:var(--ink)}
+.env-scale{display:flex;justify-content:space-between;font-size:var(--t-xs);color:var(--ink-3)}
+.env-check{display:flex;align-items:center;gap:var(--s2);font-weight:500}
+.env-check input{accent-color:var(--ink)}
+.env-hint{margin:var(--s2) 0 0;font-size:var(--t-xs);color:var(--ink-3);line-height:1.5}
+.env-summary{margin:var(--s3) 0;font-size:var(--t-md)}
+.env-warn{border-left:2px solid var(--warn);background:var(--warn-bg);padding:var(--s2) var(--s3);font-size:var(--t-sm);color:var(--ink);line-height:1.5;margin-bottom:var(--s3)}
+.env-clients{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:var(--s2)}
+.env-clients li{display:flex;gap:var(--s2);align-items:flex-start;padding:var(--s2) 0;border-top:1px solid var(--line)}
+.env-clients .dot{margin-top:6px;flex:none}
+.env-client-body{display:flex;flex-direction:column;gap:2px;font-size:var(--t-sm);min-width:0}
+.env-empty{padding:var(--s8);text-align:center;color:var(--ink-2)}
+@media(max-width:900px){.env-grid{grid-template-columns:1fr}.env-topbar{flex-direction:column}.env-actions{justify-content:flex-start}}

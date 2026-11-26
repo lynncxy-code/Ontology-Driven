@@ -5,6 +5,7 @@
 #include "Interfaces/IHttpRequest.h"
 #include "Misc/ConfigCacheIni.h"
 #include "OntoTwinBuildIdentity.h"
+#include "ScenePresentation/OntoTwinRuntimeSessionSubsystem.h"
 
 // Optional deployment settings in DefaultGame.ini. No customer identity is compiled in.
 namespace OntoTwinConnectionContext
@@ -30,6 +31,9 @@ inline void Apply(TSharedRef<IHttpRequest, ESPMode::ThreadSafe> Request, const U
     // Every request reports the installed platform version, so the web can tell whether UE matches (NEW-13).
     const FString& Release = OntoTwinInstalledRelease();
     if (!Release.IsEmpty()) Request->SetHeader(TEXT("X-OntoTwin-Plugin-Release"), Release);
+    // 4.7: which UE program run this is, so several UE on one dataset are told apart.
+    const FString RunId = UOntoTwinRuntimeSessionSubsystem::RunIdFor(World);
+    if (!RunId.IsEmpty()) Request->SetHeader(TEXT("X-OntoTwin-UE-Run-Id"), RunId);
     const FString ProjectId = Setting(TEXT("ProjectId"));
     if (ProjectId.IsEmpty()) return;
     Request->SetHeader(TEXT("X-OntoTwin-Project-Id"), ProjectId);

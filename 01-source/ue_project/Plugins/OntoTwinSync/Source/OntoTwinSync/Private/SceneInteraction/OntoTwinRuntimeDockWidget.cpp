@@ -1,6 +1,8 @@
 #include "SceneInteraction/OntoTwinRuntimeDockWidget.h"
 
 #include "SceneInteraction/TwinInteractionManagerComponent.h"
+#include "ScenePresentation/OntoTwinEnvironmentComponent.h"
+#include "TwinSceneManager.h"
 #include "UI/OntoTwinGlassRenderer.h"
 #include "UI/OntoTwinGlassTheme.h"
 
@@ -30,6 +32,11 @@
 #include "Components/WidgetSwitcher.h"
 #include "Rendering/DrawElements.h"
 #include "Styling/CoreStyle.h"
+#include "Containers/Ticker.h"
+#include "Engine/Engine.h"
+#include "Misc/Paths.h"
+#include "UObject/UObjectIterator.h"
+#include "UnrealClient.h"
 
 namespace
 {
@@ -38,8 +45,16 @@ constexpr float ReloadDockWidth = 930.0f;
 constexpr float CompactActionWidth = 194.0f;
 constexpr float ReloadActionWidth = 254.0f;
 constexpr float SectionDividerMargin = 9.0f;
-constexpr float DockHeight = 158.0f;
-constexpr float ContentHeight = 110.0f;
+// Tab panel sizing rule (NEW-15; NEW-14 builds on it):
+// - content height = desired height of the active tab's content, clamped to
+//   [MinContentHeight, MaxContentHeight]; taller content scrolls inside the tab;
+// - Dock height = content height + DockChromeHeight (header 30 + paddings 18);
+// - one control row is SpaceControlHeight (44) high, rows are 8 apart;
+// - the business tab keeps its fixed 110 and scrolls its own list.
+constexpr float DockChromeHeight = 48.0f;
+constexpr float MinContentHeight = 110.0f;
+constexpr float MaxContentHeight = 236.0f;
+constexpr float ContentHeightBlendSpeed = 16.0f;
 constexpr float SurfaceRadius = 18.0f;
 constexpr float DrawerHandleVisualWidth = 56.0f;
 constexpr float DrawerHandleVisualHeight = 24.0f;
@@ -96,6 +111,13 @@ FButtonStyle BuildButtonStyle(const float Radius = 8.0f)
             Radius,
             FLinearColor(0.8f, 0.8f, 0.8f, 0.08f),
         1.0f));
+}
+
+FButtonStyle BuildSelectedButtonStyle(const float Radius = 7.0f)
+{
+    return BuildButtonStyle(Radius)
+        .SetNormal(FSlateRoundedBoxBrush(ActiveFill(), Radius, FOntoTwinGlassTheme::Rim(), 1.0f))
+        .SetHovered(FSlateRoundedBoxBrush(ActiveFill(), Radius, FOntoTwinGlassTheme::Rim(), 1.0f));
 }
 
 FButtonStyle BuildTabButtonStyle(const bool bActive)
@@ -691,7 +713,7 @@ void UOntoTwinRuntimeDockWidget::BuildDefaultLayout()
     DockShell = WidgetTree->ConstructWidget<USizeBox>(
         USizeBox::StaticClass(), TEXT("RuntimeDockFixedBounds"));
     DockShell->SetWidthOverride(CompactDockWidth);
-    DockShell->SetHeightOverride(DockHeight);
+    DockShell->SetHeightOverride(CurrentDockHeight());
     DockShellSlot = Root->AddChildToCanvas(DockShell);
     DockShellSlot->SetAnchors(FAnchors(0.5f, 1.0f));
     DockShellSlot->SetAlignment(FVector2D(0.5f, 1.0f));
@@ -794,8 +816,11 @@ void UOntoTwinRuntimeDockWidget::BuildDefaultLayout()
     RoamingTabButton = MakeButton(
         TEXT("RuntimeDockRoamingTab"), TEXT("漫游"),
         EOntoTwinRuntimeDockAction::TabRoaming, FString(), INDEX_NONE, true);
+    EnvironmentTabButton = MakeButton(
+        TEXT("RuntimeDockEnvironmentTab"), TEXT("环境"),
+        EOntoTwinRuntimeDockAction::TabEnvironment, FString(), INDEX_NONE, true);
     const TArray<UOntoTwinRuntimeDockButton*> Tabs = {
-        RoamingTabButton, SpaceTabButton, BusinessTabButton};
+        RoamingTabButton, SpaceTabButton, BusinessTabButton, EnvironmentTabButton};
     for (int32 TabIndex = 0; TabIndex < Tabs.Num(); ++TabIndex)
     {
         if (TabIndex > 0)
@@ -834,18 +859,20 @@ void UOntoTwinRuntimeDockWidget::BuildDefaultLayout()
     SceneEditSlot->SetVerticalAlignment(VAlign_Center);
     SceneEditSlot->SetPadding(FMargin(2.0f, 0.0f));
 
-    USizeBox* SwitcherBounds = WidgetTree->ConstructWidget<USizeBox>(
-        USizeBox::StaticClass(), TEXT("RuntimeDockFixedContentBounds"));
-    SwitcherBounds->SetHeightOverride(ContentHeight);
+    ContentBounds = WidgetTree->ConstructWidget<USizeBox>(
+        USizeBox::StaticClass(), TEXT("RuntimeDockAdaptiveContentBounds"));
+    ContentBounds->SetHeightOverride(CurrentContentHeight);
     ContentSwitcher = WidgetTree->ConstructWidget<UWidgetSwitcher>(
         UWidgetSwitcher::StaticClass(), TEXT("RuntimeDockContentSwitcher"));
-    SwitcherBounds->AddChild(ContentSwitcher);
-    UVerticalBoxSlot* SwitcherSlot = Stack->AddChildToVerticalBox(SwitcherBounds);
+    ContentBounds->AddChild(ContentSwitcher);
+    UVerticalBoxSlot* SwitcherSlot = Stack->AddChildToVerticalBox(ContentBounds);
     SwitcherSlot->SetPadding(FMargin(0.0f, 4.0f, 0.0f, 0.0f));
 
+    TabContentWrappers.Reset();
     BuildRoamingPanel();
     BuildSpacePanel();
     BuildBusinessPanel();
+    BuildEnvironmentPanel();
 
     SetActiveTab(0);
     DockShell->SetVisibility(ESlateVisibility::Collapsed);
@@ -906,7 +933,7 @@ void UOntoTwinRuntimeDockWidget::BuildSpacePanel()
     UVerticalBox* Panel = WidgetTree->ConstructWidget<UVerticalBox>(
         UVerticalBox::StaticClass(), TEXT("RuntimeDockSpacePanel"));
     Panel->SetVisibility(ESlateVisibility::SelfHitTestInvisible);
-    ContentSwitcher->AddChild(Panel);
+    AddTabPanel(Panel);
 
     SpaceBreadcrumb = MakeText(TEXT("RuntimeDockSpaceBreadcrumb"),
         TEXT("当前位置：全部空间"), DockBodyFontSize, false, FOntoTwinGlassTheme::PrimaryText());
@@ -942,7 +969,7 @@ void UOntoTwinRuntimeDockWidget::BuildBusinessPanel()
     UHorizontalBox* Panel = WidgetTree->ConstructWidget<UHorizontalBox>(
         UHorizontalBox::StaticClass(), TEXT("RuntimeDockBusinessPanel"));
     Panel->SetVisibility(ESlateVisibility::SelfHitTestInvisible);
-    ContentSwitcher->AddChild(Panel);
+    AddTabPanel(Panel, MinContentHeight);
 
     USizeBox* ScopeBounds = WidgetTree->ConstructWidget<USizeBox>(
         USizeBox::StaticClass(), TEXT("RuntimeDockBusinessScopeBounds"));
@@ -1012,7 +1039,7 @@ void UOntoTwinRuntimeDockWidget::BuildRoamingPanel()
     UOverlay* Panel = WidgetTree->ConstructWidget<UOverlay>(
         UOverlay::StaticClass(), TEXT("RuntimeDockRoamingPanel"));
     Panel->SetVisibility(ESlateVisibility::SelfHitTestInvisible);
-    ContentSwitcher->AddChild(Panel);
+    AddTabPanel(Panel);
 
     RoamingControls = WidgetTree->ConstructWidget<UHorizontalBox>(
         UHorizontalBox::StaticClass(), TEXT("RuntimeDockRoamingControlDeck"));
@@ -1322,6 +1349,170 @@ void UOntoTwinRuntimeDockWidget::RefreshFromManager()
     RefreshRouteSelector();
     UpdateBusinessScope();
     UpdateRoamingState();
+    UpdateEnvironmentState();
+}
+
+void UOntoTwinRuntimeDockWidget::AddTabPanel(UWidget* Panel, const float MaxHeight)
+{
+    // ScrollBox -> min-height SizeBox -> panel. The SizeBox keeps short tabs at
+    // the old 110 (so centred content stays centred) and is what gets measured.
+    UScrollBox* Scroll = WidgetTree->ConstructWidget<UScrollBox>(UScrollBox::StaticClass(), NAME_None);
+    // The bar only appears when the content really exceeds MaxContentHeight.
+    Scroll->SetScrollBarVisibility(ESlateVisibility::Collapsed);
+    Scroll->SetAlwaysShowScrollbar(false);
+    Scroll->SetScrollbarThickness(FVector2D(3.0f, 3.0f));
+    Scroll->SetConsumeMouseWheel(EConsumeMouseWheel::WhenScrollingPossible);
+    USizeBox* Wrapper = WidgetTree->ConstructWidget<USizeBox>(USizeBox::StaticClass(), NAME_None);
+    Wrapper->SetMinDesiredHeight(MinContentHeight);
+    if (MaxHeight > 0.0f) Wrapper->SetMaxDesiredHeight(MaxHeight);
+    Wrapper->SetVisibility(ESlateVisibility::SelfHitTestInvisible);
+    Wrapper->AddChild(Panel);
+    Scroll->AddChild(Wrapper);
+    ContentSwitcher->AddChild(Scroll);
+    TabContentWrappers.Add(Wrapper);
+    TabScrollBoxes.Add(Scroll);
+}
+
+float UOntoTwinRuntimeDockWidget::CurrentDockHeight() const
+{
+    return CurrentContentHeight + DockChromeHeight;
+}
+
+void UOntoTwinRuntimeDockWidget::UpdateContentHeight(const float DeltaTime)
+{
+    if (!ContentBounds || !TabContentWrappers.IsValidIndex(ActiveTabIndex)) return;
+    const float Desired = TabContentWrappers[ActiveTabIndex]->GetDesiredSize().Y;
+    if (Desired <= KINDA_SMALL_NUMBER) return;  // not measured yet (tab just shown)
+    const float Target = FMath::Clamp(Desired, MinContentHeight, MaxContentHeight);
+    if (UScrollBox* Scroll = TabScrollBoxes.IsValidIndex(ActiveTabIndex) ? TabScrollBoxes[ActiveTabIndex].Get() : nullptr)
+    {
+        const ESlateVisibility Bar = Desired > MaxContentHeight + 0.5f
+            ? ESlateVisibility::Visible : ESlateVisibility::Collapsed;
+        if (Scroll->GetScrollBarVisibility() != Bar) Scroll->SetScrollBarVisibility(Bar);
+    }
+    if (FMath::IsNearlyEqual(CurrentContentHeight, Target, 0.25f)) return;
+    CurrentContentHeight = (FOntoTwinGlassRenderer::ShouldReduceMotion() || !bDockOpen)
+        ? Target
+        : FMath::FInterpTo(CurrentContentHeight, Target, DeltaTime, ContentHeightBlendSpeed);
+    if (FMath::IsNearlyEqual(CurrentContentHeight, Target, 0.5f)) CurrentContentHeight = Target;
+    ContentBounds->SetHeightOverride(CurrentContentHeight);
+    if (DockShell) DockShell->SetHeightOverride(CurrentDockHeight());
+    ApplyDockVisualState(DockAnimationProgress);
+}
+
+UOntoTwinEnvironmentComponent* UOntoTwinRuntimeDockWidget::GetEnvironmentComponent() const
+{
+    const ATwinSceneManager* Scene = Manager ? Cast<ATwinSceneManager>(Manager->GetOwner()) : nullptr;
+    return Scene ? Scene->EnvironmentComponent : nullptr;
+}
+
+void UOntoTwinRuntimeDockWidget::BuildEnvironmentPanel()
+{
+    UVerticalBox* Panel = WidgetTree->ConstructWidget<UVerticalBox>(
+        UVerticalBox::StaticClass(), TEXT("RuntimeDockEnvironmentPanel"));
+    Panel->SetVisibility(ESlateVisibility::SelfHitTestInvisible);
+    AddTabPanel(Panel);
+
+    UHorizontalBox* PresetRow = WidgetTree->ConstructWidget<UHorizontalBox>(
+        UHorizontalBox::StaticClass(), TEXT("RuntimeDockLightingPresetRow"));
+    PresetRow->SetVisibility(ESlateVisibility::SelfHitTestInvisible);
+    UTextBlock* PresetLabel = MakeText(NAME_None, TEXT("灯光方案："),
+        DockBodyFontSize, false, FOntoTwinGlassTheme::SecondaryText());
+    UHorizontalBoxSlot* LabelSlot = PresetRow->AddChildToHorizontalBox(PresetLabel);
+    LabelSlot->SetVerticalAlignment(VAlign_Center);
+    LabelSlot->SetPadding(FMargin(0.0f, 0.0f, 8.0f, 0.0f));
+    LightingPresetButtons.Reset();
+    for (const EOntoTwinLightingPreset Preset : UOntoTwinEnvironmentComponent::AllPresets())
+    {
+        UOntoTwinRuntimeDockButton* Button = MakeButton(
+            NAME_None, UOntoTwinEnvironmentComponent::PresetLabel(Preset),
+            EOntoTwinRuntimeDockAction::SelectLightingPreset,
+            UOntoTwinEnvironmentComponent::PresetId(Preset), INDEX_NONE, true);
+        Button->SetToolTipText(FText::FromString(TEXT("临时切换，只在本次运行有效，不会保存")));
+        UHorizontalBoxSlot* ButtonSlot = PresetRow->AddChildToHorizontalBox(Button);
+        ButtonSlot->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
+        ButtonSlot->SetVerticalAlignment(VAlign_Center);
+        ButtonSlot->SetPadding(FMargin(2.0f, 0.0f));
+        LightingPresetButtons.Add(Button);
+    }
+    Panel->AddChildToVerticalBox(WrapSpaceControl(PresetRow));
+
+    UHorizontalBox* StatusRow = WidgetTree->ConstructWidget<UHorizontalBox>(
+        UHorizontalBox::StaticClass(), TEXT("RuntimeDockLightingStatusRow"));
+    StatusRow->SetVisibility(ESlateVisibility::SelfHitTestInvisible);
+    LightingStatusText = MakeText(TEXT("RuntimeDockLightingStatus"), TEXT("当前：关卡原样"),
+        DockBodyFontSize, false, FOntoTwinGlassTheme::PrimaryText());
+    LightingStatusText->SetTextOverflowPolicy(ETextOverflowPolicy::Ellipsis);
+    UHorizontalBoxSlot* StatusSlot = StatusRow->AddChildToHorizontalBox(LightingStatusText);
+    StatusSlot->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
+    StatusSlot->SetVerticalAlignment(VAlign_Center);
+    RestoreWebLightingBounds = WidgetTree->ConstructWidget<USizeBox>(
+        USizeBox::StaticClass(), TEXT("RuntimeDockRestoreWebLightingBounds"));
+    RestoreWebLightingBounds->SetHeightOverride(30.0f);
+    RestoreWebLightingBounds->AddChild(MakeButton(
+        TEXT("RuntimeDockRestoreWebLighting"), TEXT("恢复网页设定"),
+        EOntoTwinRuntimeDockAction::RestoreWebLighting, FString(), INDEX_NONE, true));
+    RestoreWebLightingBounds->SetVisibility(ESlateVisibility::Collapsed);
+    StatusRow->AddChildToHorizontalBox(RestoreWebLightingBounds)->SetVerticalAlignment(VAlign_Center);
+    USizeBox* StatusBounds = WidgetTree->ConstructWidget<USizeBox>(USizeBox::StaticClass(), NAME_None);
+    StatusBounds->SetHeightOverride(32.0f);
+    StatusBounds->AddChild(StatusRow);
+    UVerticalBoxSlot* StatusRowSlot = Panel->AddChildToVerticalBox(StatusBounds);
+    StatusRowSlot->SetPadding(FMargin(0.0f, 8.0f, 0.0f, 0.0f));
+
+    LightingBakedHint = MakeText(TEXT("RuntimeDockLightingBakedHint"),
+        TEXT("灯光含烘焙，部分效果不生效"), 9.0f, false, FOntoTwinGlassTheme::MutedText());
+    LightingBakedHint->SetVisibility(ESlateVisibility::Collapsed);
+    Panel->AddChildToVerticalBox(LightingBakedHint);
+    UpdateEnvironmentState();
+}
+
+void UOntoTwinRuntimeDockWidget::UpdateEnvironmentState()
+{
+    if (!LightingStatusText) return;
+    const UOntoTwinEnvironmentComponent* Environment = GetEnvironmentComponent();
+    const EOntoTwinLightingPreset Effective = Environment
+        ? Environment->GetEffectivePreset() : EOntoTwinLightingPreset::LevelDefault;
+    const TArray<EOntoTwinLightingPreset>& Presets = UOntoTwinEnvironmentComponent::AllPresets();
+    for (int32 Index = 0; Index < LightingPresetButtons.Num(); ++Index)
+    {
+        UOntoTwinRuntimeDockButton* Button = LightingPresetButtons[Index];
+        if (!Button) continue;
+        const bool bActive = Presets.IsValidIndex(Index) && Presets[Index] == Effective;
+        Button->SetStyle(bActive ? BuildSelectedButtonStyle(7.0f) : BuildButtonStyle(7.0f));
+        Button->SetIsEnabled(Environment != nullptr);
+    }
+    FString Status;
+    if (!Environment)
+    {
+        Status = TEXT("当前场景没有环境组件，无法切换灯光");
+    }
+    else if (Environment->IsTemporary())
+    {
+        Status = Environment->HasWebSettings()
+            ? FString::Printf(TEXT("临时：%s（网页设定为：%s）"),
+                *UOntoTwinEnvironmentComponent::PresetLabel(Effective),
+                *UOntoTwinEnvironmentComponent::PresetLabel(Environment->GetWebPreset()))
+            : FString::Printf(TEXT("临时：%s（未连接网页设定，恢复后回到关卡原样）"),
+                *UOntoTwinEnvironmentComponent::PresetLabel(Effective));
+    }
+    else
+    {
+        Status = FString::Printf(TEXT("当前：%s%s"),
+            *UOntoTwinEnvironmentComponent::PresetLabel(Effective),
+            Environment->HasWebSettings() ? TEXT("（网页设定）") : TEXT(""));
+    }
+    LightingStatusText->SetText(FText::FromString(Status));
+    if (RestoreWebLightingBounds)
+    {
+        RestoreWebLightingBounds->SetVisibility(Environment && Environment->IsTemporary()
+            ? ESlateVisibility::SelfHitTestInvisible : ESlateVisibility::Collapsed);
+    }
+    if (LightingBakedHint)
+    {
+        LightingBakedHint->SetVisibility(Environment && Environment->HasBakedLighting()
+            ? ESlateVisibility::SelfHitTestInvisible : ESlateVisibility::Collapsed);
+    }
 }
 
 
@@ -1342,6 +1533,14 @@ void UOntoTwinRuntimeDockWidget::NativeTick(
         bSpaceSelectorsDirty = false;
         RefreshSpaceSelector();
     }
+    EnvironmentRefreshElapsed += FMath::Max(0.0f, InDeltaTime);
+    if (bDockOpen && ActiveTabIndex == 3 && EnvironmentRefreshElapsed >= 0.5f)
+    {
+        // The web may change the lighting (and cancel a temporary preset) at any time.
+        EnvironmentRefreshElapsed = 0.0f;
+        UpdateEnvironmentState();
+    }
+    UpdateContentHeight(InDeltaTime);
 
     if (bDockAnimationActive)
     {
@@ -1394,13 +1593,13 @@ void UOntoTwinRuntimeDockWidget::ApplyDockVisualState(const float OpenProgress)
     // visual capsule therefore sits 9px above that minimum inset.
     const float CollapsedPositionY = -DrawerHandleBottomSafeInset;
     const float ExpandedPositionY =
-        -DockHeight + DrawerHandleTopOverlap + HitVerticalPadding;
+        -CurrentDockHeight() + DrawerHandleTopOverlap + HitVerticalPadding;
 
     if (DockShellSlot)
     {
         DockShellSlot->SetPosition(FVector2D(
             0.0f,
-            DockHeight * (1.0f - Progress)));
+            CurrentDockHeight() * (1.0f - Progress)));
     }
     if (DockTriggerSlot)
     {
@@ -1520,13 +1719,14 @@ void UOntoTwinRuntimeDockWidget::SetDockOpen(bool bOpen)
 void UOntoTwinRuntimeDockWidget::SetActiveTab(int32 TabIndex)
 {
     for (UOntoTwinSpaceComboBox* Selector : SpaceSelectors) Selector->CloseMenu();
-    ActiveTabIndex = FMath::Clamp(TabIndex, 0, 2);
+    ActiveTabIndex = FMath::Clamp(TabIndex, 0, 3);
     if (ContentSwitcher)
     {
         ContentSwitcher->SetActiveWidgetIndex(ActiveTabIndex);
     }
     UpdateTabStyles();
     UpdateRoamingState();
+    UpdateEnvironmentState();
 }
 
 void UOntoTwinRuntimeDockWidget::UpdateTabStyles()
@@ -1542,6 +1742,10 @@ void UOntoTwinRuntimeDockWidget::UpdateTabStyles()
     if (RoamingTabButton)
     {
         RoamingTabButton->SetStyle(BuildTabButtonStyle(ActiveTabIndex == 0));
+    }
+    if (EnvironmentTabButton)
+    {
+        EnvironmentTabButton->SetStyle(BuildTabButtonStyle(ActiveTabIndex == 3));
     }
 }
 
@@ -1973,6 +2177,27 @@ void UOntoTwinRuntimeDockWidget::HandleDockAction(
     case EOntoTwinRuntimeDockAction::TabRoaming:
         SetActiveTab(0);
         return;
+    case EOntoTwinRuntimeDockAction::TabEnvironment:
+        SetActiveTab(3);
+        return;
+    case EOntoTwinRuntimeDockAction::SelectLightingPreset:
+    {
+        EOntoTwinLightingPreset Preset = EOntoTwinLightingPreset::LevelDefault;
+        UOntoTwinEnvironmentComponent* Environment = GetEnvironmentComponent();
+        if (Environment && UOntoTwinEnvironmentComponent::ParsePresetId(Payload, Preset))
+        {
+            Environment->SetTemporaryPreset(Preset);
+        }
+        UpdateEnvironmentState();
+        return;
+    }
+    case EOntoTwinRuntimeDockAction::RestoreWebLighting:
+        if (UOntoTwinEnvironmentComponent* Environment = GetEnvironmentComponent())
+        {
+            Environment->RestoreWebSettings();
+        }
+        UpdateEnvironmentState();
+        return;
     case EOntoTwinRuntimeDockAction::SelectZone:
         if (Depth >= 0 && Depth <= SelectedZonePath.Num())
         {
@@ -2041,3 +2266,56 @@ void UOntoTwinRuntimeDockWidget::HandleDockAction(
     }
     RefreshFromManager();
 }
+
+#if !UE_BUILD_SHIPPING
+// Developer check of the Tab panel layout: opens the panel, walks the
+// 「环境」tab (normal, temporary) and the 「空间」tab, saving one screenshot
+// with UI each under Saved/Screenshots/NEW15/dock_*.png; optional "quit".
+static FAutoConsoleCommandWithWorldAndArgs GDockEnvironmentDemoCommand(
+    TEXT("ot.Dock.EnvironmentDemo"),
+    TEXT("Open the runtime Dock on the Environment tab and save layout screenshots"),
+    FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
+    {
+        const bool bQuit = Args.Contains(TEXT("quit"));
+        const TWeakObjectPtr<UWorld> WeakWorld(World);
+        TSharedRef<int32> Step = MakeShared<int32>(0);
+        TSharedRef<float> Elapsed = MakeShared<float>(0.0f);
+        FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda(
+            [WeakWorld, bQuit, Step, Elapsed](float DeltaTime)
+            {
+                UWorld* DemoWorld = WeakWorld.Get();
+                if (!DemoWorld) return false;
+                *Elapsed += DeltaTime;
+                if (*Elapsed < 2.0f) return true;
+                *Elapsed = 0.0f;
+                UOntoTwinRuntimeDockWidget* Dock = nullptr;
+                for (TObjectIterator<UOntoTwinRuntimeDockWidget> It; It; ++It)
+                {
+                    if (It->GetWorld() == DemoWorld) Dock = *It;
+                }
+                if (!Dock) return true;
+                const auto Shot = [](const TCHAR* Name)
+                {
+                    FScreenshotRequest::RequestScreenshot(
+                        FPaths::ProjectSavedDir() / TEXT("Screenshots/NEW15") / Name, true, false);
+                };
+                switch ((*Step)++)
+                {
+                case 0: Dock->SetDockOpen(true); Dock->HandleDockAction(EOntoTwinRuntimeDockAction::TabEnvironment, FString(), INDEX_NONE); break;
+                case 1: Shot(TEXT("dock_environment.png")); break;
+                case 2: Dock->HandleDockAction(EOntoTwinRuntimeDockAction::SelectLightingPreset, TEXT("dusk"), INDEX_NONE); break;
+                case 3: Shot(TEXT("dock_environment_temporary.png")); break;
+                case 4: Dock->HandleDockAction(EOntoTwinRuntimeDockAction::TabSpace, FString(), INDEX_NONE); break;
+                case 5: Shot(TEXT("dock_space.png")); break;
+                case 6: Dock->HandleDockAction(EOntoTwinRuntimeDockAction::TabRoaming, FString(), INDEX_NONE); break;
+                case 7: Shot(TEXT("dock_roaming.png")); break;
+                case 8: Dock->HandleDockAction(EOntoTwinRuntimeDockAction::TabBusiness, FString(), INDEX_NONE); break;
+                case 9: Shot(TEXT("dock_business.png")); break;
+                default:
+                    if (bQuit) GEngine->Exec(DemoWorld, TEXT("quit"));
+                    return false;
+                }
+                return true;
+            }));
+    }));
+#endif

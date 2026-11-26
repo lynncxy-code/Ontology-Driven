@@ -17,6 +17,7 @@
 #include "UI/OntoTwinGlassRenderer.h"
 #include "TwinInstance.h"
 #include "TwinSceneManager.h"
+#include "ScenePresentation/OntoTwinEnvironmentComponent.h"
 #include "WebInteraction/OntoTwinWebInteractionComponent.h"
 
 #include "Blueprint/UserWidget.h"
@@ -815,6 +816,11 @@ bool UTwinInteractionManagerComponent::ParseRuntimeConfig(
 
 void UTwinInteractionManagerComponent::HandleRuntimeProjection(const TSharedPtr<FJsonObject>& Payload)
 {
+    // 4.7 NEW-15: environment carries its own revision; apply it even when roaming is blocked.
+    if (SceneManager && SceneManager->EnvironmentComponent)
+    {
+        SceneManager->EnvironmentComponent->ApplyRuntimeProjection(GetObject(Payload, TEXT("environment")));
+    }
     FTwinRoamingRuntimeConfig Incoming;
     int32 Revision = 0;
     FString Token;
@@ -4559,6 +4565,10 @@ void UTwinInteractionManagerComponent::SendHeartbeat()
     }
     Payload->SetArrayField(TEXT("degraded_features"), DegradedValues);
     Payload->SetObjectField(TEXT("realtime_channel"), SceneManager->BuildRealtimeChannelHealth());
+    if (SceneManager->EnvironmentComponent)
+    {
+        Payload->SetObjectField(TEXT("environment"), SceneManager->EnvironmentComponent->BuildHeartbeatStatus());
+    }
     if (LastError.IsEmpty())
     {
         Payload->SetField(TEXT("error"), MakeShared<FJsonValueNull>());

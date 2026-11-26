@@ -103,6 +103,8 @@ Web“UE 运行状态”会显示小地图当前状态。若显示“缺少地�
 
 现代 OntoTwin 使用 PostgreSQL 作为单一真实数据源（`ONTOTWIN_STORE=pg`）。
 - **工程身份识别**：插件通过请求头 `X-OntoTwin-UE-Project-Id` 自动标识 UE 工程。
+- **运行编号（4.7）**：每次启动程序生成一个随机编号，所有请求带请求头 `X-OntoTwin-UE-Run-Id`（换关卡不变）。多台电脑同时连同一个数据集时，后台按它分别记录心跳，网页「环境」页显示汇总。
+- **全局灯光（4.7 NEW-15）**：`TwinSceneManager` 自带 `EnvironmentComponent`，按网页「环境」页的设定接管关卡的主太阳、天光、雾和曝光；关卡原样随时能切回。4 个平台方案的参数在 `/OntoTwinSync/ScenePresentation/DA_OntoTwinLightingPresets`，已登记进打包清单。
 - **数据集绑定**：每个 UE 工程绑定到 OntoTwin 的指定数据集（`ds_xxx`）。
   - 新建或迁移工程首次连接时，在 Web 端激活目标数据集，然后在 UE 的 `TwinSceneManager` 点击“**绑定当前UE工程到激活数据集**”（或按 F10 在运行时面板中点击绑定）。
   - 若需要切换或抢占绑定，点击“**强制重新绑定当前UE工程到激活数据集**”。

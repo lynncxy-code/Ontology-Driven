@@ -4,7 +4,6 @@ import json
 import math
 
 from coord_transform import apply_transform, build_ue_matrix, canonical_to_ue, invert_affine
-
 from scene_presentation.service import environment_projection
 
 from .routes import find_project_route, runtime_route_projection

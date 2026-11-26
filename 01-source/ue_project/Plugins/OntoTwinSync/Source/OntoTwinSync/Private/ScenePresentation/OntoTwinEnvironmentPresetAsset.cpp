@@ -36,8 +36,9 @@ UOntoTwinEnvironmentPresetAsset::UOntoTwinEnvironmentPresetAsset()
     Night.FogInscatteringTint = FLinearColor(0.15f, 0.2f, 0.35f);
     Night.SkySphereBrightnessScale = 0.08f;
     Night.bLimitExposureToLevelSun = true;
-    Night.ExposureLimitOffsetEV = -0.5f;
-    Night.ExposureBiasAdd = 0.6f;
+    // Lift dark outdoor scenes through the exposure cap only; a bias would also
+    // brighten interiors lit by their own lamps.
+    Night.ExposureLimitOffsetEV = -1.1f;
     Night.WhiteTempShiftKelvin = -700.0f;
 
     Showcase.bOverrideSunPitch = true;

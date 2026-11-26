@@ -311,7 +311,7 @@ body.embedded-mode{background:#fafaf7}
 .floor-config-grid label,.scene-binding-card label{display:flex;flex-direction:column;gap:var(--s1);font-size:var(--t-xs);color:var(--ink-2)}
 .floor-config-grid input,.scene-binding-card input{width:100%;padding:7px 10px;border:1px solid var(--line-2);border-radius:var(--r-sm);font-size:var(--t-sm);background:var(--bg);color:var(--ink)}
 .floor-config-grid input:focus,.scene-binding-card input:focus{outline:none;border-color:var(--ink);box-shadow:0 0 0 3px rgba(26,26,26,.06)}
-.floor-config-grid input[readonly]{background:var(--bg-3);color:var(--ink-2)}
+.floor-config-grid input[readonly],.scene-binding-card input[readonly]{background:var(--bg-3);color:var(--ink-2)}
 .floor-config-status{display:flex;align-items:center;gap:var(--s2);margin-top:var(--s2);font-size:var(--t-xs);color:var(--ink-2)}
 .floor-config-actions{display:flex;justify-content:flex-end;margin-top:var(--s2)}
 .floor-config-error{min-height:14px;margin-top:var(--s1);font-size:var(--t-xs);color:var(--danger)}
@@ -528,8 +528,8 @@ body.embedded-mode{background:#fafaf7}
               <div class="floor-config-success" id="cadFloorSuccess"></div>
             </div>
             <div class="scene-binding-card">
-              <label>绑定的 UE 场景地图（可选）<input id="cadFrameLevel" oninput="cadUpdateFrameField('ueLevel',this.value)" placeholder="例如：/Game/Maps/Main"></label>
-              <p class="hint" style="margin:8px 0 0">运行关卡只用于场景匹配，不会设置楼层高度或构件 Z。</p>
+              <label>绑定的 UE 场景地图<input id="cadFrameLevel" readonly placeholder="保存草稿后自动带出数据集绑定的 UE 关卡"></label>
+              <p class="hint" style="margin:8px 0 0">按当前数据集绑定的 UE 关卡自动填写，无需手填；只用于场景匹配，不会设置楼层高度或构件 Z。</p>
             </div>
             <div class="image-persist-status draft" id="cadPersistStatus"><span class="dot dot-warn"></span><span>新底图尚未保存标定草稿</span></div>
             <div id="orientPanel" style="border:1px solid var(--line);border-radius:var(--r-md);padding:10px 12px;margin:0 0 12px;background:var(--bg-2)">
@@ -691,8 +691,8 @@ body.embedded-mode{background:#fafaf7}
                 <div class="floor-config-success" id="imgFloorSuccess"></div>
               </div>
               <div class="scene-binding-card">
-                <label>绑定的 UE 场景地图<input id="imgFrameLevel" oninput="imgUpdateFrameField('ueLevel',this.value)" placeholder="当前 EXE 场景，例如：/Game/Maps/Main"></label>
-                <p class="hint" style="margin:8px 0 0">运行关卡只用于场景匹配，不会设置楼层高度或构件 Z。</p>
+                <label>绑定的 UE 场景地图<input id="imgFrameLevel" readonly placeholder="保存草稿后自动带出数据集绑定的 UE 关卡"></label>
+                <p class="hint" style="margin:8px 0 0">按当前数据集绑定的 UE 关卡自动填写，无需手填；只用于场景匹配，不会设置楼层高度或构件 Z。</p>
               </div>
               <div class="image-persist-status draft" id="imgPersistStatus"><span class="dot dot-warn"></span><span>新底图尚未保存标定草稿</span></div>
               <div id="imgAnchorList"></div>
@@ -2262,7 +2262,6 @@ function cadMarkDirty() {
 
 function cadUpdateFrameField(field,value) {
   if(field==='name')State.cadFrameName=String(value||'');
-  if(field==='ueLevel')State.cadUeLevel=String(value||'');
   if(field==='floor'){
     const floor=Math.max(1,Math.min(10000,Number(value)||1));
     State.cadFloor=floor;State.cadFloorId=`floor-${floor}`;
@@ -2564,7 +2563,7 @@ async function cadSaveFrameDraft(publishAfter=false) {
       expected_project_id:FloorConfig.projectId,
       expected_draft_revision:State.cadDraftRevision,
       name:State.cadFrameName||State.lastUploadedFile?.name||'CAD 空间底图',
-      floor:State.cadFloor,floor_id:State.cadFloorId,ue_level:State.cadUeLevel.trim(),
+      floor:State.cadFloor,floor_id:State.cadFloorId,
       canonical_origin:origin,display:_currentDisplay(),
       // 保存/发布底图的 UE 锚点始终取 readings.ue，不能受当前自定义源选择器影响。
       anchors:ueAnchors,
@@ -4669,7 +4668,6 @@ function imgResetOrient() {
 
 function imgUpdateFrameField(field,value) {
   if(field==='name')imgState.frameName=String(value||'');
-  if(field==='ueLevel')imgState.ueLevel=String(value||'');
   if(field==='floor'){
     const floor=Math.max(1,Math.min(10000,Number(value)||1));
     imgState.floor=floor;imgState.floorId=`floor-${floor}`;
@@ -4694,7 +4692,7 @@ function imgRenderPersistStatus() {
   const publish=document.getElementById('imgPublishBtn');
   const routes=document.getElementById('imgGoRoutesBtn');
   if(save)save.disabled=!imgState.frameId||!canCalibrate;
-  if(publish)publish.disabled=!imgState.frameId||!canCalibrate||!imgState.matrix||!imgCalibrationPublishable(imgState.metrics)||!imgState.floorReferenceAnchorId||!imgState.ueLevel.trim()||!floorConfigIsConfigured('image');
+  if(publish)publish.disabled=!imgState.frameId||!canCalibrate||!imgState.matrix||!imgCalibrationPublishable(imgState.metrics)||!imgState.floorReferenceAnchorId||!floorConfigIsConfigured('image');
   if(routes)routes.style.display=published?'':'none';
 }
 
@@ -4982,7 +4980,6 @@ async function imgSaveFrameDraft(publishAfter=false) {
   }
   if(publishAfter&&!floorConfigIsConfigured('image')){toast('请先保存当前楼层的空间配置','warn');return;}
   if(publishAfter&&!imgState.floorReferenceAnchorId){toast('请选择一个实际地面锚点作为 Z 基准','warn');return;}
-  if(publishAfter&&!imgState.ueLevel.trim()){toast('发布前请填写绑定的 UE Level','warn');return;}
   if(publishAfter&&!imgCalibrationPublishable(imgState.metrics)){toast('当前标定误差仍超过透视底图发布容差','warn');return;}
   if(publishAfter){
     const current=floorConfigEntry('image');
@@ -5010,7 +5007,6 @@ async function imgSaveFrameDraft(publishAfter=false) {
       name:imgState.frameName||imgState.sourceName||'图片空间底图',
       floor:imgState.floor,
       floor_id:imgState.floorId,
-      ue_level:imgState.ueLevel.trim(),
       display:imgCurrentDisplay(),
       floor_reference_anchor_id:imgState.floorReferenceAnchorId||null,
       anchors:imgState.anchors.map(anchor=>({
@@ -5029,6 +5025,7 @@ async function imgSaveFrameDraft(publishAfter=false) {
     imgState.persistStatus=draft.status||'draft';
     imgState.matrix=draft.to_ue?.matrix||imgState.matrix;
     imgState.metrics=imgMetricsFromFrame(draft)||imgState.metrics;
+    imgState.ueLevel=draft.ue_level||'';imgSyncFrameForm();
     if(!publishAfter){
       imgRenderPersistStatus();imgRenderMetrics();await imgRefreshFrameList(imgState.frameId);
       toast('标定草稿已保存','ok');scheduleSave();return;
@@ -5043,6 +5040,7 @@ async function imgSaveFrameDraft(publishAfter=false) {
     imgState.persistStatus='published';
     imgState.calibrationRevision=Number(published.calibration_revision||0);
     imgState.draftRevision=Number(published.draft_revision||imgState.draftRevision);
+    imgState.ueLevel=published.ue_level||imgState.ueLevel;imgSyncFrameForm();
     imgRenderPersistStatus();
     await imgRefreshFrameList(imgState.frameId);
     await loadFloorProfiles(true);

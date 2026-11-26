@@ -207,6 +207,15 @@ FString NormalizeLevelPackageName(FString Value)
     return Prefix + Leaf;
 }
 
+// 路线地图 / 场景编号的比较键。地图包路径（以 / 开头）走 NormalizeLevelPackageName，
+// 抹平 /Game/A.A 与 /Game/A、PIE 前缀这类写法差异；自定义场景编号（如 standard.factory）
+// 只去首尾空格，不能按 "." 截断，否则 standard.factory 和 standard.exhibition 会被当成同一个。
+FString NormalizeSceneMatchKey(const FString& Value)
+{
+    const FString Trimmed = Value.TrimStartAndEnd();
+    return Trimmed.StartsWith(TEXT("/")) ? NormalizeLevelPackageName(Trimmed) : Trimmed;
+}
+
 bool ParseRuntimeRouteObject(
     const TSharedPtr<FJsonObject>& Object,
     FTwinRoamingRuntimeRoute& OutRoute)
@@ -218,7 +227,8 @@ bool ParseRuntimeRouteObject(
     OutRoute.bDefault = BoolOr(Object, TEXT("is_default"), false);
     OutRoute.Revision = FMath::Max(
         0, FMath::RoundToInt(NumberOr(Object, TEXT("route_revision"), 0.0)));
-    OutRoute.Level = NormalizeLevelPackageName(StringOr(Object, TEXT("ue_level")));
+    // 原样保留（只去空格）：可能是地图包路径，也可能是场景编号，比较时再按类型规范化。
+    OutRoute.Level = StringOr(Object, TEXT("ue_level")).TrimStartAndEnd();
     OutRoute.GroundZHintCm = NumberOr(
         Object, TEXT("floor_ground_z_hint_cm"), 0.0);
     OutRoute.SpeedCmS = NumberOr(Object, TEXT("speed_cm_s"), 180.0);
@@ -1244,12 +1254,13 @@ ATwinRoamingRoute* UTwinInteractionManagerComponent::BuildRuntimeRoute(FString& 
 
     const FString CurrentLevel = NormalizeLevelPackageName(
         GetWorld()->PersistentLevel->GetOutermost()->GetName());
-    const FString RequiredLevel = NormalizeLevelPackageName(CurrentConfig.RuntimeRouteLevel);
-    if (RequiredLevel.IsEmpty() || !CurrentLevel.Equals(RequiredLevel, ESearchCase::CaseSensitive))
+    if (!DoesRouteLevelMatchCurrentLevel(CurrentConfig.RuntimeRouteLevel))
     {
+        const FString RequiredLevel = NormalizeSceneMatchKey(CurrentConfig.RuntimeRouteLevel);
         OutError = FString::Printf(
-            TEXT("Runtime route level mismatch: current %s, configured %s"),
+            TEXT("Runtime route level mismatch: current %s (scene id %s), configured %s"),
             *CurrentLevel,
+            *GetCurrentSceneMatchKey(),
             RequiredLevel.IsEmpty() ? TEXT("<empty>") : *RequiredLevel);
         return nullptr;
     }
@@ -1299,12 +1310,31 @@ ATwinRoamingRoute* UTwinInteractionManagerComponent::BuildRuntimeRoute(FString& 
 bool UTwinInteractionManagerComponent::IsRuntimeRouteForCurrentLevel(
     const FTwinRoamingRuntimeRoute& Route) const
 {
+    return DoesRouteLevelMatchCurrentLevel(Route.Level);
+}
+
+FString UTwinInteractionManagerComponent::GetCurrentSceneMatchKey() const
+{
+    if (!SceneManager) return FString();
+    SceneManager->EnsureSceneId();
+    return NormalizeSceneMatchKey(SceneManager->SceneId);
+}
+
+bool UTwinInteractionManagerComponent::DoesRouteLevelMatchCurrentLevel(
+    const FString& RouteLevel) const
+{
+    // OPT-10“两种都认”：路线记录的地图等于当前地图包路径，或等于当前关卡的场景编号
+    // （ATwinSceneManager::EnsureSceneId 的结果），任一相同就算对上。
+    // 老底图里手填的是地图路径，新底图后台自动填的是场景编号（ue_scene.stable_key）。
     if (!GetWorld() || !GetWorld()->PersistentLevel) return false;
+    const FString RequiredLevel = NormalizeSceneMatchKey(RouteLevel);
+    if (RequiredLevel.IsEmpty()) return false;
     const FString CurrentLevel = NormalizeLevelPackageName(
         GetWorld()->PersistentLevel->GetOutermost()->GetName());
-    const FString RequiredLevel = NormalizeLevelPackageName(Route.Level);
-    return !RequiredLevel.IsEmpty()
-        && CurrentLevel.Equals(RequiredLevel, ESearchCase::CaseSensitive);
+    if (CurrentLevel.Equals(RequiredLevel, ESearchCase::CaseSensitive)) return true;
+    const FString CurrentSceneKey = GetCurrentSceneMatchKey();
+    return !CurrentSceneKey.IsEmpty()
+        && CurrentSceneKey.Equals(RequiredLevel, ESearchCase::CaseSensitive);
 }
 
 void UTwinInteractionManagerComponent::DestroyRuntimeRoute()

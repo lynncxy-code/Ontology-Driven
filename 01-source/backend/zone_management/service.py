@@ -16,6 +16,20 @@ class ZoneManagementConflictError(RuntimeError):
     pass
 
 
+def _inherit_zone_fields(normalized, inherit_keys, project):
+    """把请求里缺失的 ue_level / streaming 填成 project 中该分区现有的值。"""
+    if not inherit_keys:
+        return
+    existing = zone_catalog(project)
+    for zone_id, keys in inherit_keys.items():
+        previous = existing.get(zone_id) or {}
+        for key in keys:
+            if key == "ue_level":
+                normalized[zone_id][key] = str(previous.get("ue_level") or "").strip()
+            else:
+                normalized[zone_id][key] = copy.deepcopy(previous.get("streaming") or {})
+
+
 def _normalize_instance_ids(value):
     if not isinstance(value, list) or not value:
         raise ZoneManagementError(
@@ -136,6 +150,9 @@ class ZoneManagementService:
         if expected_project_id and expected_project_id != project.get("id"):
             raise ZoneManagementConflictError("保存期间当前激活项目已切换")
         normalized = {}
+        # OPT-10：网页不再提供 UE Level 输入。请求里缺 ue_level / streaming 键时沿用库里
+        # 这个分区原来的值（新建分区为空），避免整份覆写把旧值抹掉。
+        inherit_keys = {}
         for index, raw in enumerate(payload["zones"]):
             if not isinstance(raw, dict):
                 raise ZoneManagementError("invalid_zone", "Zone 必须是对象", [{"path": f"zones[{index}]", "message": "必须是对象"}])
@@ -161,6 +178,10 @@ class ZoneManagementService:
                 "ue_level": str(raw.get("ue_level") or "").strip(),
                 "streaming": copy.deepcopy(raw.get("streaming") or {}),
             }
+            missing = tuple(key for key in ("ue_level", "streaming") if key not in raw)
+            if missing:
+                inherit_keys[zone_id] = missing
+        _inherit_zone_fields(normalized, inherit_keys, project)
         candidate = copy.deepcopy(project)
         candidate["zones"] = normalized
         hierarchy_errors = validate_zone_hierarchy(candidate)
@@ -171,6 +192,7 @@ class ZoneManagementService:
         def update(working):
             if working.get("id") != project_id:
                 raise ZoneManagementConflictError("保存期间当前激活项目已切换")
+            _inherit_zone_fields(normalized, inherit_keys, working)
             working["zones"] = copy.deepcopy(normalized)
 
         self.store.transact_active(update)

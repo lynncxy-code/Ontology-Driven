@@ -410,6 +410,9 @@ private:
     void CompleteRuntimeRouteSwitch();
     void CancelRuntimeRouteSwitch(bool bRestoreView);
     bool IsRuntimeRouteForCurrentLevel(const FTwinRoamingRuntimeRoute& Route) const;
+    /** 路线地图等于当前地图包路径或当前场景编号（任一）即为对上。 */
+    bool DoesRouteLevelMatchCurrentLevel(const FString& RouteLevel) const;
+    FString GetCurrentSceneMatchKey() const;
     bool ProjectRuntimeRoutePointToGround(
         const FVector& Source, FVector& OutGroundPoint, FString& OutError, int32 PointIndex) const;
     ATwinRoamingSpawnAnchor* FindSpawnAnchor(const FString& SpawnId) const;

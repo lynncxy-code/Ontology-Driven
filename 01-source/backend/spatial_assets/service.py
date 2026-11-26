@@ -8,6 +8,7 @@ import uuid
 
 from coord_transform import build_ue_matrix, calibrate as coord_calibrate, invert_affine
 
+from . import scene_binding
 from .storage import SpatialAssetStorage
 from .cad_parser import parse_cad
 from .validators import (
@@ -71,8 +72,11 @@ def _multiply_affine(left, right):
 class SpatialFrameService:
     _scan_locks_guard = threading.Lock()
     _scan_locks = {}
-    def __init__(self, store, asset_root=None):
+    def __init__(self, store, asset_root=None, scene_key_resolver=None):
         self.store = store
+        # 读数据集当前生效绑定的场景编号；测试可注入替身。
+        self._scene_key_resolver = scene_key_resolver or (
+            lambda project_id: scene_binding.active_scene_key(project_id))
         self.storage = SpatialAssetStorage(asset_root)
         with self._scan_locks_guard:
             self._type_scan_lock = self._scan_locks.setdefault(self.storage.root, threading.Lock())
@@ -82,6 +86,32 @@ class SpatialFrameService:
         if not project:
             raise SpatialFrameNotFoundError("当前无激活项目")
         return project
+
+    def _bound_scene_key(self, project, strict=False):
+        """当前数据集生效绑定的场景编号（ue_scene.stable_key），没有绑定为空串。
+
+        strict=False 时读不到绑定（数据库不可用）按空处理，留给发布时再判断；
+        strict=True 时转成 503，避免把“读失败”误报成“未绑定”。
+        """
+        try:
+            return str(self._scene_key_resolver(project.get("id")) or "").strip()
+        except scene_binding.SceneBindingUnavailable as exc:
+            if strict:
+                raise SpatialFrameValidationError(
+                    "scene_binding_unavailable",
+                    "暂时读不到当前数据集的 UE 关卡绑定，请稍后重试",
+                    status=503,
+                ) from exc
+            return ""
+
+    def _auto_ue_level(self, project, existing=""):
+        """OPT-10：底图的 ue_level 不接受前端传值。
+
+        已有值一律保持不动（它算在标定指纹里，改了会让已关联的漫游路线变成“待复核”）；
+        为空时才填当前生效绑定的场景编号。
+        """
+        existing = str(existing or "").strip()
+        return existing or self._bound_scene_key(project)
 
     @staticmethod
     def _public_frame(frame):
@@ -147,7 +177,7 @@ class SpatialFrameService:
         )
         floor = positive_int(fields.get("floor"), "floor", 1)
         floor_id = str(fields.get("floor_id") or f"floor-{floor}").strip()
-        ue_level = str(fields.get("ue_level") or "").strip()
+        ue_level = self._auto_ue_level(project)
         frame_id = "frame.image." + uuid.uuid4().hex[:16]
         now = _utc_now()
         dataset = project.get("dataset") or {}
@@ -196,7 +226,7 @@ class SpatialFrameService:
         )
         floor = positive_int(fields.get("floor"), "floor", 1)
         floor_id = str(fields.get("floor_id") or f"floor-{floor}").strip()
-        ue_level = str(fields.get("ue_level") or "").strip()
+        ue_level = self._auto_ue_level(project)
         frame_id = "frame.cad." + uuid.uuid4().hex[:16]
         now = _utc_now()
         dataset = project.get("dataset") or {}
@@ -326,7 +356,7 @@ class SpatialFrameService:
             )
         floor = positive_int(payload.get("floor", current.get("floor")), "floor", 1)
         floor_id = str(payload.get("floor_id") or current.get("floor_id") or f"floor-{floor}").strip()
-        ue_level = str(payload.get("ue_level") if "ue_level" in payload else current.get("ue_level") or "").strip()
+        ue_level = self._auto_ue_level(project, current.get("ue_level"))
         display_value = payload.get("display", current.get("display") or {})
         display = copy.deepcopy(display_value if isinstance(display_value, dict) else {})
         reference_id = str(payload.get("floor_reference_anchor_id") or "").strip()
@@ -409,7 +439,7 @@ class SpatialFrameService:
         anchors = normalize_cad_anchors(payload.get("anchors") or [])
         floor = positive_int(payload.get("floor", current.get("floor")), "floor", 1)
         floor_id = str(payload.get("floor_id") or current.get("floor_id") or f"floor-{floor}").strip()
-        ue_level = str(payload.get("ue_level") if "ue_level" in payload else current.get("ue_level") or "").strip()
+        ue_level = self._auto_ue_level(project, current.get("ue_level"))
         origin_value = payload.get("canonical_origin", current.get("canonical_origin") or [0.0, 0.0])
         if not isinstance(origin_value, (list, tuple)) or len(origin_value) != 2:
             raise SpatialFrameValidationError("canonical_origin_invalid", "规范原点必须是二维坐标")
@@ -518,8 +548,12 @@ class SpatialFrameService:
                 "calibration_residual_too_high",
                 f"标定误差超过发布门槛（RMSE {rmse:.2f} cm，最大 {max_residual:.2f} cm）",
             )
-        if not current.get("ue_level"):
-            raise SpatialFrameValidationError("ue_level_required", "发布前必须填写绑定的 UE Level")
+        bound_scene_key = self._bound_scene_key(project, strict=True)
+        if not bound_scene_key:
+            raise SpatialFrameValidationError(
+                "ue_scene_binding_required", "当前数据集尚未绑定 UE 关卡，请先绑定")
+        current = copy.deepcopy(current)
+        current["ue_level"] = str(current.get("ue_level") or "").strip() or bound_scene_key
 
         fingerprint_material = {
             "image_sha256": (current.get("image") or {}).get("sha256"),
@@ -566,7 +600,6 @@ class SpatialFrameService:
                 )
             target["floor_id"] = published.get("floor_id")
             target["ue_ground_z_cm"] = reference.get("ue_ground_z_cm")
-            target["ue_level"] = published.get("ue_level")
 
         self.store.transact_expected_active(expected_project_id, update)
         return {"status": "ok", "frame": self._public_frame(published)}
@@ -595,6 +628,8 @@ class SpatialFrameService:
                 "calibration_residual_too_high",
                 f"标定误差超过发布门槛（RMSE {rmse:.2f} cm）",
             )
+        current = copy.deepcopy(current)
+        current["ue_level"] = self._auto_ue_level(project, current.get("ue_level"))
 
         fingerprint_material = {
             "cad_sha256": (current.get("cad") or {}).get("sha256"),
@@ -652,8 +687,6 @@ class SpatialFrameService:
                     "floor_not_configured", "发布前请先保存该楼层的空间配置"
                 )
             target["floor_id"] = published.get("floor_id")
-            if published.get("ue_level"):
-                target["ue_level"] = published.get("ue_level")
 
         self.store.transact_expected_active(expected_project_id, update)
         return {"status": "ok", "frame": self._public_frame(published)}

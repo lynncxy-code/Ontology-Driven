@@ -379,8 +379,15 @@ void UOntoTwinRuntimeEditorPanel::NativeTick(const FGeometry& Geometry, float De
     const float Height = FMath::Clamp(float(Geometry.GetLocalSize().Y) - Top - 20.f, 160.f, 720.f);
     if (!FMath::IsNearlyEqual(LibraryBounds->GetHeightOverride(), Height)) LibraryBounds->SetHeightOverride(Height);
     const bool bWritable = SceneManager && SceneManager->CanPlaceRuntimeModel();
+    const bool bLevelUnbound = SceneManager
+        && SceneManager->GetRuntimeEditorAccessState() == EOntoTwinRuntimeAccessState::Unbound;
     PlaceModelButton->SetIsEnabled(bWritable && !SelectedModelKey.IsEmpty() && !ModelErrors.Contains(SelectedModelKey));
-    PlaceModelButton->SetToolTipText(FText::FromString(bWritable ? TEXT("在场景中选择位置") : TEXT("当前关卡没有可写数据集")));
+    PlaceModelButton->SetToolTipText(FText::FromString(
+        bWritable
+            ? TEXT("在场景中选择位置")
+            : (bLevelUnbound
+                ? TEXT("当前关卡尚未绑定数据集，请在左下角点“打开网页设置绑定”后再摆放")
+                : TEXT("当前关卡没有可写数据集"))));
     if (!PendingLocalImages.IsEmpty())
     {
         const FString Key = PendingLocalImages.Pop();

@@ -1040,36 +1040,47 @@ bool UTwinInteractionManagerComponent::BuildLocalFallbackConfig(
         return A.PrimaryAssetName.LexicalLess(B.PrimaryAssetName);
     });
 
-    for (const FPrimaryAssetId& Id : AssetIds)
+    FString LastValidationError;
+    auto TryAddPlayableCharacter = [&](const FString& PrimaryIdStr, const FString& AssetName)
     {
-        const FString PrimaryIdStr = Id.ToString();
-        if (!ResolvePrimaryAsset(PrimaryIdStr)) continue;
-        const FString AssetName = Id.PrimaryAssetName.ToString();
+        const UTwinCharacterAsset* Asset = Cast<UTwinCharacterAsset>(ResolvePrimaryAsset(PrimaryIdStr));
+        if (!Asset) return;
+        FString ValidationError;
+        if (!ATwinRoamingCharacter::ValidateCharacterAsset(Asset, ValidationError))
+        {
+            LastValidationError = FString::Printf(TEXT("%s (%s)"), *PrimaryIdStr, *ValidationError);
+            UE_LOG(LogTemp, Warning, TEXT("[OntoTwin] Local fallback skipped incomplete character %s: %s"),
+                *PrimaryIdStr, *ValidationError);
+            return;
+        }
         const FKnownCharacterMeta* Meta = FindCharacterMeta(AssetName);
         FTwinRoamingRuntimeCharacter Entry;
         Entry.PrimaryAssetId = PrimaryIdStr;
         Entry.CharacterId = Meta ? FString(Meta->StableId) : (TEXT("local.") + AssetName);
         Entry.DisplayName = Meta ? FString(Meta->Label) : AssetName;
         OutConfig.AvailableCharacters.Add(MoveTemp(Entry));
+    };
+
+    for (const FPrimaryAssetId& Id : AssetIds)
+    {
+        TryAddPlayableCharacter(Id.ToString(), Id.PrimaryAssetName.ToString());
     }
 
     if (OutConfig.AvailableCharacters.IsEmpty())
     {
         for (const FKnownCharacterMeta& Item : KnownCharacters)
         {
-            const FString PrimaryIdStr = FString::Printf(TEXT("TwinCharacter:%s"), Item.AssetName);
-            if (!ResolvePrimaryAsset(PrimaryIdStr)) continue;
-            FTwinRoamingRuntimeCharacter Entry;
-            Entry.PrimaryAssetId = PrimaryIdStr;
-            Entry.CharacterId = Item.StableId;
-            Entry.DisplayName = Item.Label;
-            OutConfig.AvailableCharacters.Add(MoveTemp(Entry));
+            TryAddPlayableCharacter(
+                FString::Printf(TEXT("TwinCharacter:%s"), Item.AssetName),
+                Item.AssetName);
         }
     }
 
     if (OutConfig.AvailableCharacters.IsEmpty())
     {
-        OutError = TEXT("当前 UE 工程未安装可用的人物资源（TwinCharacter），暂无法进入本地漫游");
+        OutError = LastValidationError.IsEmpty()
+            ? TEXT("当前 UE 工程未安装可用的人物资源（TwinCharacter），暂无法进入本地漫游")
+            : FString::Printf(TEXT("当前 UE 工程没有依赖完整的人物资源（%s）"), *LastValidationError);
         return false;
     }
 
@@ -5038,8 +5049,11 @@ void UTwinInteractionManagerComponent::GetAvailableRuntimeCharacters(
     {
         if (Character.CharacterId.IsEmpty() || Character.PrimaryAssetId.IsEmpty()) continue;
         // Catalog entries are cross-project. The Dock only offers assets that
-        // are actually installed in this packaged host project.
-        if (!ResolvePrimaryAsset(Character.PrimaryAssetId)) continue;
+        // are actually installed and playable in this packaged host project.
+        const UTwinCharacterAsset* Asset = Cast<UTwinCharacterAsset>(
+            ResolvePrimaryAsset(Character.PrimaryAssetId));
+        FString ValidationError;
+        if (!Asset || !ATwinRoamingCharacter::ValidateCharacterAsset(Asset, ValidationError)) continue;
         OutCharacterIds.Add(Character.CharacterId);
         OutDisplayNames.Add(Character.DisplayName.IsEmpty()
             ? Character.CharacterId : Character.DisplayName);

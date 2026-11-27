@@ -8,6 +8,7 @@
 #include "OntoTwinConnectionContext.h"
 #include "SceneInteraction/Minimap/TwinMinimapAnchor.h"
 #include "SceneInteraction/TwinInteractionManagerComponent.h"
+#include "SceneInteraction/TwinRoamingCharacter.h"
 #include "SceneInteraction/TwinRoamingSpawnAnchor.h"
 #include "TwinSceneManager.h"
 #include "UI/OntoTwinLevelStatusBannerWidget.h"
@@ -106,6 +107,17 @@ bool FOntoTwinUnboundLevelStandaloneTest::RunTest(const FString& Parameters)
         TestTrue(TEXT("Local fallback uses level spawn anchor"), LocalConfig.bSpawnFromAnchor);
         TestEqual(TEXT("Local fallback uses spawn.character.default"),
             LocalConfig.SpawnAnchorId, FString(TEXT("spawn.character.default")));
+
+        Scene->InteractionManager->CurrentConfig = LocalConfig;
+        FString AssetError;
+        UTwinCharacterAsset* ResolvedAsset = Scene->InteractionManager->ResolveCharacterAsset(AssetError);
+        TestNotNull(TEXT("Selected local fallback character asset loads"), ResolvedAsset);
+        auto* TestCharacter = World->SpawnActor<ATwinRoamingCharacter>();
+        FString ApplyError;
+        const bool bApplied = TestCharacter && ResolvedAsset
+            && TestCharacter->ApplyCharacterAsset(ResolvedAsset, ApplyError);
+        AddInfo(FString::Printf(TEXT("ApplyCharacterAsset ok=%d error=%s"), bApplied ? 1 : 0, *ApplyError));
+        TestTrue(TEXT("Selected local fallback character passes ApplyCharacterAsset"), bApplied);
     }
 
     World->DestroyWorld(false);

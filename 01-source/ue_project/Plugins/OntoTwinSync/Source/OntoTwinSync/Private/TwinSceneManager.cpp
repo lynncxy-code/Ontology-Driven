@@ -4165,6 +4165,7 @@ void ATwinSceneManager::CheckRuntimeBindingStatus()
                         Self->SyncUEAssetCatalog();
                         if (Self->InteractionManager) Self->InteractionManager->RequestImmediateProjectionPoll();
                         if (Self->WebInteractionManager) Self->WebInteractionManager->RequestImmediateProjectionPoll();
+                        if (!Self->bRequestInFlight) Self->PollBackend();
                     }
                 }
                 else if (Mode == TEXT("unbound"))
@@ -4178,6 +4179,7 @@ void ATwinSceneManager::CheckRuntimeBindingStatus()
                     }
                     Self->bRuntimeCanSave = false;
                     Self->RuntimeStatusMessage = TEXT("关卡尚未绑定，请在网页设置关卡绑定");
+                    Self->ScheduleBindingStatusCheck(5.0f);
                 }
                 else
                 {

@@ -89,7 +89,7 @@ void ATwinRoamingCharacter::Tick(float DeltaSeconds)
     }
 }
 
-bool ATwinRoamingCharacter::ApplyCharacterAsset(UTwinCharacterAsset* Asset, FString& OutError)
+bool ATwinRoamingCharacter::ValidateCharacterAsset(const UTwinCharacterAsset* Asset, FString& OutError)
 {
     if (!Asset)
     {
@@ -103,10 +103,6 @@ bool ATwinRoamingCharacter::ApplyCharacterAsset(UTwinCharacterAsset* Asset, FStr
         return false;
     }
 
-    // Resolve and validate every animation reference before touching the
-    // live component.  A character switch is a transaction: a bad soft
-    // reference must not leave the previous AnimBP or materials attached to
-    // the new mesh.
     UClass* NewVisibleAnimClass = Asset->AnimInstanceClass.LoadSynchronous();
     USkeletalMesh* NewSourceMesh = Asset->AnimationSourceMesh.LoadSynchronous();
     UClass* NewSourceAnimClass =
@@ -188,6 +184,28 @@ bool ATwinRoamingCharacter::ApplyCharacterAsset(UTwinCharacterAsset* Asset, FStr
             return false;
         }
     }
+    return true;
+}
+
+bool ATwinRoamingCharacter::ApplyCharacterAsset(UTwinCharacterAsset* Asset, FString& OutError)
+{
+    if (!ValidateCharacterAsset(Asset, OutError))
+    {
+        return false;
+    }
+    USkeletalMesh* BaseMesh = Asset->BaseMesh.LoadSynchronous();
+    UClass* NewVisibleAnimClass = Asset->AnimInstanceClass.LoadSynchronous();
+    USkeletalMesh* NewSourceMesh = Asset->AnimationSourceMesh.LoadSynchronous();
+    UClass* NewSourceAnimClass =
+        Asset->AnimationSourceAnimInstanceClass.LoadSynchronous();
+    UAnimationAsset* NewAutoRouteAnimation =
+        Asset->AutoRouteAnimation.LoadSynchronous();
+    UAnimationAsset* NewDirectIdleAnimation =
+        Asset->DirectIdleAnimation.LoadSynchronous();
+    UAnimationAsset* NewDirectWalkAnimation =
+        Asset->DirectWalkAnimation.LoadSynchronous();
+    const bool bHasDirectAnimation =
+        NewDirectIdleAnimation || NewDirectWalkAnimation;
 
     USkeletalMeshComponent* VisibleMesh = GetMesh();
     if (!VisibleMesh || !AnimationSourceMesh)

@@ -56,6 +56,11 @@ bool FOntoTwinUnboundLevelStandaloneTest::RunTest(const FString& Parameters)
         Scene->bStartupLoadingSuspended);
     TestTrue(TEXT("Interaction manager receives standalone readiness"),
         Scene->InteractionManager && Scene->InteractionManager->bSceneStandaloneReady);
+    Scene->bLevelStatusBannerDismissedByUser = true;
+    Scene->UpdateLevelStatusBanner(EOntoTwinLevelBannerKind::Hidden, FString());
+    Scene->UpdateLevelStatusBanner(EOntoTwinLevelBannerKind::Unbound, TEXT("该关卡尚未绑定数据集"));
+    TestTrue(TEXT("User dismissal survives periodic unbound re-checks"),
+        Scene->bLevelStatusBannerDismissedByUser);
 
     // Web feedback message uses explicit unbound text
     Scene->RuntimeBindingMode = TEXT("unbound");

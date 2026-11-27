@@ -1823,7 +1823,7 @@ void ATwinSceneManager::UpdateLevelStatusBanner(
     const FString& Message)
 {
     const uint8 NextKind = static_cast<uint8>(Kind);
-    if (NextKind != LastLevelBannerKind)
+    if (Kind != EOntoTwinLevelBannerKind::Hidden && NextKind != LastLevelBannerKind)
     {
         LastLevelBannerKind = NextKind;
         bLevelStatusBannerDismissedByUser = false;

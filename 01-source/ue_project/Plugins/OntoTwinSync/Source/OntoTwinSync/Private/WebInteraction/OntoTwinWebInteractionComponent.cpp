@@ -240,6 +240,10 @@ void UOntoTwinWebInteractionComponent::AddProjectHeaders(
 void UOntoTwinWebInteractionComponent::PollRuntimeProjection()
 {
     if (bRuntimeRequestInFlight || bShuttingDown || !SceneManager) return;
+    if (!SceneManager->IsRuntimeProjectBound() && !OntoTwinConnectionContext::IsExplicit())
+    {
+        return;
+    }
     bRuntimeRequestInFlight = true;
     FString BaseUrl = SceneManager->BackendBaseUrl;
     BaseUrl.RemoveFromEnd(TEXT("/"));

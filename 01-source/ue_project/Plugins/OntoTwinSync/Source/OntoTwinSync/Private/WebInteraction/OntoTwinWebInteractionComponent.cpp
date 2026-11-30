@@ -1,4 +1,5 @@
 #include "WebInteraction/OntoTwinWebInteractionComponent.h"
+#include "ScenePresentation/OntoTwinPlacedLight.h"
 #include "OntoTwinConnectionContext.h"
 
 #include "TwinInstance.h"
@@ -547,6 +548,7 @@ TSet<FString> UOntoTwinWebInteractionComponent::BusinessMembersForConfig(
         for (const FString& ZoneId : ZoneIds) AllowedZones.Append(DescendantZones(ZoneId));
         for (const TPair<FString, TSharedPtr<FJsonObject>>& Pair : InstancesById)
         {
+            if (StringField(Pair.Value, TEXT("object_type_rid")) == OntoTwinPlacedLight::TypeRid) continue;
             if (ZoneIds.Num() > 0 && !AllowedZones.Contains(StringField(Pair.Value, TEXT("zone_id")))) continue;
             if (TypeIds.Num() > 0 && !TypeIds.Contains(StringField(Pair.Value, TEXT("object_type_rid")))) continue;
             if (ExplicitIds.Num() > 0 && !ExplicitIds.Contains(Pair.Key)) continue;
@@ -1314,6 +1316,7 @@ void UOntoTwinWebInteractionComponent::ApplySceneScope(
         const TSet<FString> Zones = DescendantZones(StringField(Context, TEXT("zone_id")));
         for (const TPair<FString, TSharedPtr<FJsonObject>>& Pair : InstancesById)
         {
+            if (StringField(Pair.Value, TEXT("object_type_rid")) == OntoTwinPlacedLight::TypeRid) continue;
             if (Zones.Contains(StringField(Pair.Value, TEXT("zone_id")))) Target.Add(Pair.Key);
         }
     }
@@ -1362,6 +1365,8 @@ void UOntoTwinWebInteractionComponent::ApplyVisibilityFrame(const FOntoTwinWebNa
     for (ATwinInstance* Instance : Instances)
     {
         if (!Instance || !IsValid(Instance)) continue;
+        // Entering a room never hides placed lights of other rooms (NEW-16).
+        if (Instance->IsPlacedLight()) continue;
         const TWeakObjectPtr<ATwinInstance> Key(Instance);
         if (!OriginalHiddenStates.Contains(Key)) OriginalHiddenStates.Add(Key, Instance->IsHidden());
         const bool bOriginallyHidden = OriginalHiddenStates.FindRef(Key);

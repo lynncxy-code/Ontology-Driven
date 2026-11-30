@@ -11,6 +11,8 @@
 // ============================================================================
 
 #include "TwinSceneManager.h"
+#include "ScenePresentation/OntoTwinLevelSwitchSettings.h"
+#include "ScenePresentation/OntoTwinLevelSwitchSubsystem.h"
 #include "ScenePresentation/OntoTwinEnvironmentComponent.h"
 #include "RuntimeEditor/OntoTwinWallRules.h"
 #include "Framework/Application/SlateApplication.h"
@@ -66,6 +68,7 @@
 #include "Materials/MaterialInterface.h"
 #include "Serialization/JsonWriter.h"
 #include "Features/IModularFeatures.h"
+#include "ScenePresentation/OntoTwinPlacedLight.h"
 #if WITH_EDITOR
 #include "Editor.h"
 #endif
@@ -225,17 +228,34 @@ void ATwinSceneManager::OnConstruction(const FTransform& Transform)
 
 void ATwinSceneManager::EnsureSceneId()
 {
-    if (!SceneId.IsEmpty())
+    // 4.7 NEW-14 order: id typed into the level -> id in the level-switch
+    // project settings -> map package path. The editor auto-fills the map path
+    // into SceneId, so a value equal to the map path counts as "not typed".
+    const UWorld* World = GetWorld();
+    const FString MapPackage = World ? World->GetOutermost()->GetName() : FString();
+    const bool bUsableMap = !MapPackage.IsEmpty() && !MapPackage.Contains(TEXT("/Engine/"));
+    const FString CleanMap = UWorld::RemovePIEPrefix(MapPackage);
+    // Runtime only: the editor must not bake the configured id into the saved map.
+    const FString Configured = bUsableMap && World->IsGameWorld()
+        ? UOntoTwinLevelSwitchSettings::ConfiguredSceneId(CleanMap) : FString();
+    const bool bTyped = !SceneId.IsEmpty() && SceneId != MapPackage && SceneId != CleanMap;
+    if (bTyped)
     {
+        if (!Configured.IsEmpty() && Configured != SceneId)
+        {
+            UE_LOG(LogTemp, Warning,
+                TEXT("[OT-LevelSwitch] scene id in level (%s) differs from project settings (%s) for %s; using the level's"),
+                *SceneId, *Configured, *CleanMap);
+        }
         return;
     }
-    if (const UWorld* World = GetWorld())
+    if (!Configured.IsEmpty())
     {
-        const FString MapPackage = World->GetOutermost()->GetName();
-        if (!MapPackage.IsEmpty() && !MapPackage.Contains(TEXT("/Engine/")))
-        {
-            SceneId = MapPackage;
-        }
+        SceneId = Configured;
+    }
+    else if (SceneId.IsEmpty() && bUsableMap)
+    {
+        SceneId = MapPackage;
     }
 }
 
@@ -1733,6 +1753,12 @@ void ATwinSceneManager::EnsureModelLoadingWidget()
     {
         return;
     }
+    // A level-switch cover shows the progress itself (PRD 1.5); the card
+    // comes back through ResumeModelLoadingCard once the cover lifts.
+    if (UOntoTwinLevelSwitchSubsystem::IsCovering(this))
+    {
+        return;
+    }
 
     APlayerController* PlayerController = UGameplayStatics::GetPlayerController(this, 0);
     if (!PlayerController)
@@ -1759,6 +1785,8 @@ void ATwinSceneManager::UpdateInitialModelLoadingProgress(const int32 Completed,
     {
         return;
     }
+    LastModelLoadingCompleted = Completed;
+    LastModelLoadingTotal = Total;
     bStartupLoadingSuspended = false;
     EnsureModelLoadingWidget();
     if (ModelLoadingWidget)
@@ -1804,10 +1832,32 @@ void ATwinSceneManager::FailInitialModelBaseline(const FString& Detail)
     {
         return;
     }
+    LastModelLoadingFailure = Detail;
     EnsureModelLoadingWidget();
     if (ModelLoadingWidget)
     {
         ModelLoadingWidget->ShowFailure(Detail);
+    }
+}
+
+void ATwinSceneManager::ResumeModelLoadingCard()
+{
+    if (bInitialModelBaselineReady || bStartupLoadingSuspended || bRuntimeEditMode || ModelLoadingWidget)
+    {
+        return;
+    }
+    EnsureModelLoadingWidget();
+    if (!ModelLoadingWidget)
+    {
+        return;
+    }
+    if (!LastModelLoadingFailure.IsEmpty())
+    {
+        ModelLoadingWidget->ShowFailure(LastModelLoadingFailure);
+    }
+    else if (LastModelLoadingTotal > 0)
+    {
+        ModelLoadingWidget->ShowProgress(LastModelLoadingCompleted, LastModelLoadingTotal);
     }
 }
 
@@ -3225,7 +3275,9 @@ bool ATwinSceneManager::ProcessSnapshot(const TSharedPtr<FJsonObject>& Snapshot,
     ATwinInstance** Found = InstanceRegistry.Find(InstanceId);
     if (Found && *Found && IsValid(*Found))
     {
+        const bool bWasLight = (*Found)->IsPlacedLight();
         (*Found)->ApplySnapshot(EffectiveSnapshot, bIsDelta);
+        if (!bWasLight && (*Found)->IsPlacedLight()) (*Found)->SetPlacedLightEditorVisible(bRuntimeEditMode);
         ApplyDisplaySchemeTwoHiddenVisibility();
         return true;
     }
@@ -3325,6 +3377,12 @@ ATwinInstance* ATwinSceneManager::SpawnTwinInstance(
 #endif
 
     // ── 初始化孪生实例 ───────────────────────────────────────────────────
+    FString SpawnTypeRid;
+    if (Snapshot->TryGetStringField(TEXT("objectTypeRid"), SpawnTypeRid) && SpawnTypeRid == OntoTwinPlacedLight::TypeRid)
+    {
+        Inst->PrepareAsPlacedLight();
+        Inst->SetPlacedLightEditorVisible(bRuntimeEditMode);
+    }
     Inst->InitializeTwin(
         InstanceId,
         AssetPathStr,
@@ -3483,6 +3541,7 @@ void ATwinSceneManager::EnterRuntimeEditMode()
         }
     }
     bRuntimeEditMode = true;
+    RefreshPlacedLightIcons();
     DismissModelLoadingWidget();
     if (LevelStatusBannerWidget)
     {
@@ -3564,6 +3623,7 @@ void ATwinSceneManager::FinishExitRuntimeEditMode()
     }
 
     bRuntimeEditMode = false;
+    RefreshPlacedLightIcons();
     if (bRuntimeProjectBound)
     {
         DismissLevelStatusBanner();
@@ -5403,7 +5463,8 @@ void ATwinSceneManager::RedoRuntimeEdit()
 
 void ATwinSceneManager::RemoveRuntimeSelectionFromScene()
 {
-    if (!CanRemoveRuntimeSelection()) return;
+    // Placed lights are deleted to the trash, never just hidden (NEW-16).
+    if (!CanRemoveRuntimeSelection() || RuntimeSelectionHasPlacedLight()) return;
     if (!CanStageRuntimeSelection())
     {
         RuntimeStatusMessage = FString::Printf(TEXT("会话最多保存 %d 个实例"), RuntimeEditorMaxPending);
@@ -6373,6 +6434,12 @@ bool ATwinSceneManager::CanRedoRuntimeEdit() const
 bool ATwinSceneManager::CanRemoveRuntimeSelection() const
 {
     return bRuntimeEditMode && !bRuntimeEditSaving && GetRuntimeEditSelectionCount() > 0;
+}
+
+bool ATwinSceneManager::RuntimeSelectionHasPlacedLight() const
+{
+    return RuntimeSelectedInstances.ContainsByPredicate([](const ATwinInstance* Instance)
+        { return IsValid(Instance) && Instance->IsPlacedLight(); });
 }
 
 bool ATwinSceneManager::HasRuntimeEditSelection() const

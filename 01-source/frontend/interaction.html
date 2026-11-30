@@ -11,7 +11,10 @@
     <link rel="stylesheet" href="/web_interaction_workbench.css">
     <script src="/web_interaction_workbench.js"></script>
     <link rel="stylesheet" href="/scene_environment_workbench.css">
+    <script src="/scene_placed_lights.js"></script>
     <script src="/scene_environment_workbench.js"></script>
+    <link rel="stylesheet" href="/scene_level_switch_workbench.css">
+    <script src="/scene_level_switch_workbench.js"></script>
     <style>
         :root{
             --ink:#1a1a1a;--ink-2:#5c5c5c;--ink-3:#8a8a8a;--line:#e8e8e8;--line-2:#d4d4d4;
@@ -277,12 +280,15 @@
             <p class="nexus-titlebar__subtitle">{{ featureMeta.subtitle }}</p>
         </div>
         <div class="top-actions nexus-titlebar__actions">
-            <span v-if="feature==='overlay'?(dirty||mediaPolicy.dirty):(feature==='roaming'?roaming.dirty:(feature==='routes'?(routeEditor.dirty||routeEditor.defaultsDirty):(feature==='environment'?environmentDirty:webDirty)))" class="dirty">有未保存修改</span>
+            <span v-if="feature==='overlay'?(dirty||mediaPolicy.dirty):(feature==='roaming'?roaming.dirty:(feature==='routes'?(routeEditor.dirty||routeEditor.defaultsDirty):(feature==='environment'?environmentDirty:(feature==='levels'?levelsDirty:webDirty))))" class="dirty">有未保存修改</span>
             <button class="btn btn-ghost btn-sm" @click="goBack">返回来源页</button>
         </div>
     </header>
 
     <main v-if="loading" class="loading">正在加载工作台...</main>
+    <main v-else-if="feature==='levels'" class="lvl-workspace">
+        <level-switch-workbench @dirty-change="levelsDirty=$event" @toast="toast"></level-switch-workbench>
+    </main>
     <main v-else-if="feature==='environment'" class="env-workspace">
         <environment-workbench @dirty-change="environmentDirty=$event" @toast="toast"></environment-workbench>
     </main>
@@ -940,19 +946,20 @@ const {createApp,ref,reactive,computed,nextTick}=Vue;
 const SpatialCanvas=window.OntoTwinSpatialCanvas;
 createApp({
     setup(){
-        const loading=ref(true),saving=ref(false),dirty=ref(false),webDirty=ref(false),environmentDirty=ref(false),typeSearch=ref('');
+        const loading=ref(true),saving=ref(false),dirty=ref(false),webDirty=ref(false),environmentDirty=ref(false),levelsDirty=ref(false),typeSearch=ref('');
         const objectTypes=ref([]),templates=ref([]),context=ref(null),draft=ref({});
         const selectedTypeRid=ref(''),selectedInstanceId=ref(''),previewInstanceId=ref('');
         const scope=ref('type'),overrideFields=ref([]),batchIds=ref([]),batchRestore=ref(false);
         const preview=ref(null),previewLoading=ref(false),previewError=ref(''),toasts=ref([]);
         const requestedFeature=new URLSearchParams(location.search).get('feature');
-        const feature=ref(['roaming','routes','web','environment'].includes(requestedFeature)?requestedFeature:'overlay');
+        const feature=ref(['roaming','routes','web','environment','levels'].includes(requestedFeature)?requestedFeature:'overlay');
         const featureMeta=computed(()=>({
             overlay:{title:'信息面板',subtitle:'为设备类型和实例配置标准化信息面板，绑定真实字段并预览展示效果'},
             roaming:{title:'人物漫游',subtitle:'配置项目级观察者人物、皮肤、出生点、移动参数与运行视角'},
             routes:{title:'漫游路线',subtitle:'基于已发布空间底图编辑多点漫游路线，并由 UE 客户端动态执行'},
             web:{title:'Web 交互',subtitle:'配置页面资源、业务管理与固定触发绑定，并发布给 UE 单例网页宿主'},
             environment:{title:'环境',subtitle:'设定场景的全局灯光方案、亮度、色温和阴影，UE 运行时实时生效'},
+            levels:{title:'关卡切换',subtitle:'设定在 UE 里进入各个关卡时使用的转场：黑场、封面加载页或画面溶解'},
         })[feature.value]);
         document.title=`${featureMeta.value.title} | OntoTwin Nexus`;
         const roamingCanvas=ref(null);
@@ -1208,7 +1215,7 @@ createApp({
         function closeModal(){modal.open=false;modal.action=null}
         function confirmModal(){const action=modal.action;closeModal();if(typeof action==='function')action()}
         function goBack(){
-            const hasDirty=feature.value==='overlay'?(dirty.value||mediaPolicy.dirty):(feature.value==='roaming'?roaming.dirty:(feature.value==='routes'?routeEditor.dirty:(feature.value==='environment'?environmentDirty.value:webDirty.value)));
+            const hasDirty=feature.value==='overlay'?(dirty.value||mediaPolicy.dirty):(feature.value==='roaming'?roaming.dirty:(feature.value==='routes'?routeEditor.dirty:(feature.value==='environment'?environmentDirty.value:(feature.value==='levels'?levelsDirty.value:webDirty.value))));
             const leave=()=>{suppressBeforeUnload=true;history.length>1?history.back():location.assign('/nexus')};
             if(!hasDirty){leave();return}
             openModal({title:`离开${featureMeta.value.title}`,body:'当前页还有未保存修改。离开后这些修改不会保存。',confirmText:'放弃并离开',action:leave});
@@ -2081,12 +2088,12 @@ createApp({
                     if(event.key==='Escape'&&modal.open){closeModal();return}
                     if(feature.value==='routes'&&event.key==='Delete'&&routeEditor.selectedPoint>=0&&!['INPUT','SELECT','TEXTAREA'].includes(document.activeElement?.tagName))removeRoutePoint(routeEditor.selectedPoint);
                 });
-                window.addEventListener('beforeunload',event=>{if(!suppressBeforeUnload&&(dirty.value||mediaPolicy.dirty||roaming.dirty||routeEditor.dirty||routeEditor.defaultsDirty||webDirty.value||environmentDirty.value)){event.preventDefault();event.returnValue=''}});
+                window.addEventListener('beforeunload',event=>{if(!suppressBeforeUnload&&(dirty.value||mediaPolicy.dirty||roaming.dirty||routeEditor.dirty||routeEditor.defaultsDirty||webDirty.value||environmentDirty.value||levelsDirty.value)){event.preventDefault();event.returnValue=''}});
             }
         }
         init();
         return {
-            loading,saving,dirty,webDirty,environmentDirty,feature,featureMeta,roaming,roamingCanvas,roamingFrames,roamingSkins,roamingRouteOptions,selectedRoamingRoute,routeProjectReady,catalogRouteActive,routeSpawnBlocked,routeSpawnBlockMessage,manualSpawnRequired,roamingPointCaption,roamingCanvasFrameCaption,roamingCanvasEmptyText,calibrationLabel,calibrationDot,runtimeStateLabel,cameraModeLabel,minimapStateLabel,minimapStateDot,degradedFeatureLabels,modal,mediaPolicy,
+            loading,saving,dirty,webDirty,environmentDirty,levelsDirty,feature,featureMeta,roaming,roamingCanvas,roamingFrames,roamingSkins,roamingRouteOptions,selectedRoamingRoute,routeProjectReady,catalogRouteActive,routeSpawnBlocked,routeSpawnBlockMessage,manualSpawnRequired,roamingPointCaption,roamingCanvasFrameCaption,roamingCanvasEmptyText,calibrationLabel,calibrationDot,runtimeStateLabel,cameraModeLabel,minimapStateLabel,minimapStateDot,degradedFeatureLabels,modal,mediaPolicy,
             routeEditor,routeCanvas,routeNameInput,newRouteDraftVisible,currentRouteFrame,routeFloorZLabel,routeGroundZLabel,routeLevelLabel,selectedRoutePoint,narrationVoiceOptions,voiceOptionLabel,voiceDisplayName,effectiveRouteVoice,selectedNarrationSegments,narrationEstimatedTotal,narrationDefaultsValid,
             typeSearch,filteredTypes,templates,context,draft,selectedTypeRid,selectedInstanceId,previewInstanceId,scope,scopeText,overrideFields,batchIds,batchRestore,preview,previewLoading,previewError,toasts,statusLevels,statusLevelOptions,statusColorOptions,textSlots,currentRevision,
             qualityOptions,isPresentationLocked,requestedQualityLabel,presentationSourceText,previewGauge,
@@ -2095,7 +2102,7 @@ createApp({
             routeStateLabel,routeStateDot,waypointRole,waypointNarrationLabel,narrationStateDot,goCoordinateWorkbench,routeFrameChanged,newRoute,selectRoute,selectRoutePoint,moveRoutePoint,removeRoutePoint,routePointerDown,routePointerMove,routePointerUp,routeWheel,routeZoom,routeFitView,toggleRouteGrid,toggleRouteSnap,toggleRouteOrtho,markRouteDirty,routeProfileInheritanceChanged,markNarrationDefaultsDirty,saveNarrationDefaults,pointNarrationEnabledChanged,narrationTextChanged,addNarrationBreak,clearNarrationBreaks,setNarrationTriggerRadius,saveRoute,generateSelectedNarration,setDefaultRoute,confirmDeleteRoute,
         };
     },
-    components:{WebWorkbench:window.OntoTwinWebWorkbench,EnvironmentWorkbench:window.OntoTwinEnvironmentWorkbench},
+    components:{WebWorkbench:window.OntoTwinWebWorkbench,EnvironmentWorkbench:window.OntoTwinEnvironmentWorkbench,LevelSwitchWorkbench:window.OntoTwinLevelSwitchWorkbench},
 }).mount('#app');
 </script>
 </body>

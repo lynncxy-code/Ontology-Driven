@@ -1,4 +1,5 @@
 #include "OntoTwinRuntimeEditorPanel.h"
+#include "ScenePresentation/OntoTwinPlacedLightPanel.h"
 #include "Components/NativeWidgetHost.h"
 #include "RuntimeEditor/OntoTwinNumericTransform.h"
 #include "RuntimeEditor/RuntimeModelLibrary.h"
@@ -490,6 +491,14 @@ void UOntoTwinRuntimeEditorPanel::BuildDefaultLayout()
     UGridSlot* InstanceIdSlot = IdentityGrid->AddChildToGrid(InstanceIdText, 2, 1);
     InstanceIdSlot->SetPadding(FMargin(0.0f, 2.0f));
     InstanceIdSlot->SetHorizontalAlignment(HAlign_Fill);
+
+    // 4.7 NEW-16: parameters of a selected placed light; collapsed for anything else.
+    auto* LightHost = WidgetTree->ConstructWidget<UNativeWidgetHost>(UNativeWidgetHost::StaticClass(), TEXT("PlacedLightPanel"));
+    TWeakObjectPtr<UOntoTwinRuntimeEditorPanel> WeakLightPanel(this);
+    LightHost->SetContent(MakePlacedLightPanel([WeakLightPanel]{
+        return WeakLightPanel.IsValid() ? WeakLightPanel->SceneManager : nullptr;
+    }));
+    SceneContent->AddChildToVerticalBox(LightHost);
 
     auto* Controls = AddSection(TEXT("ControlsTitle"), TEXT("调整所选对象"), true);
     auto* TransformHost = WidgetTree->ConstructWidget<UNativeWidgetHost>(UNativeWidgetHost::StaticClass(), TEXT("NumericTransform"));
@@ -1180,9 +1189,12 @@ void UOntoTwinRuntimeEditorPanel::RefreshFromManager()
     if (CloseButton) CloseButton->SetIsEnabled(!SceneManager->IsRuntimeEditSaving());
     if (UndoButton) UndoButton->SetIsEnabled(SceneManager->CanUndoRuntimeEdit());
     if (RedoButton) RedoButton->SetIsEnabled(SceneManager->CanRedoRuntimeEdit());
-    if (RemoveButton) RemoveButton->SetIsEnabled(SceneManager->CanRemoveRuntimeSelection());
+    if (RemoveButton) RemoveButton->SetIsEnabled(SceneManager->CanRemoveRuntimeSelection()
+        && !SceneManager->RuntimeSelectionHasPlacedLight());
     if (DeleteObjectsButton) DeleteObjectsButton->SetIsEnabled(SceneManager->CanPlaceRuntimeModel() && SceneManager->CanRemoveRuntimeSelection());
-    if (EditIdentityButton) EditIdentityButton->SetIsEnabled(SceneManager->CanPlaceRuntimeModel() && SceneManager->GetRuntimeEditSelectionCount() == 1);
+    // A placed light is renamed in its own light section and never gets a business number (NEW-16).
+    if (EditIdentityButton) EditIdentityButton->SetIsEnabled(SceneManager->CanPlaceRuntimeModel()
+        && SceneManager->GetRuntimeEditSelectionCount() == 1 && !SceneManager->RuntimeSelectionHasPlacedLight());
 
     if (WallSnapCheckBox && WallSnapCheckBox->IsChecked() != SceneManager->IsRuntimeWallSnapEnabled())
     {

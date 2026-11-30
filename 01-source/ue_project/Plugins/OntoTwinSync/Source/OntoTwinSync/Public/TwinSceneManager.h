@@ -351,6 +351,23 @@ public:
     void SaveEditedIdentity(const FString& SourceId, const FString& Id, const FString& Name, const FString& Rid);
     void CancelUnconfirmedModelPlacement();
 
+    // ── 4.7 NEW-16 placed lights ─────────────────────────────────────────
+    bool RuntimeSelectionHasPlacedLight() const;
+    /** The single selected instance when it is a placed light, else null. */
+    ATwinInstance* GetSelectedPlacedLight() const;
+    void CountPlacedLights(int32& OutTotal, int32& OutShadowed) const;
+    int32 GetPlacedLightMax() const { return PlacedLightMax; }
+    int32 GetPlacedLightMaxShadowed() const { return PlacedLightMaxShadowed; }
+    bool CanAddPlacedLight(FString& OutReason) const;
+    /** Limits come with the environment block of the runtime projection. */
+    void ApplyPlacedLightLimits(const TSharedPtr<FJsonObject>& Environment);
+    /** Saves parameter, room or name changes at once (not with "保存修改"). */
+    void UpdatePlacedLight(const FString& InstanceId, const TSharedRef<FJsonObject>& Change);
+    bool IsPlacedLightSaving() const { return PlacedLightSavesInFlight > 0; }
+    FString GetCurrentLeafZoneId() const;
+    void GetLeafZones(TArray<FString>& OutIds, TArray<FString>& OutPaths) const;
+    void RefreshPlacedLightIcons();
+
     UFUNCTION(BlueprintCallable, Category="Runtime Editor")
     void SetRuntimeWallSnapEnabled(bool bEnabled);
 
@@ -397,6 +414,19 @@ public:
     bool IsRuntimeSelectionMultiple() const { return RuntimeSelectedInstances.Num() > 1; }
     bool IsRuntimeEditDirty() const { return bRuntimeEditDirty; }
     bool IsRuntimeEditSaving() const { return bRuntimeEditSaving; }
+    // 4.7 NEW-14 level switch: unsaved/in-flight states and the first device batch.
+    bool IsPlacementSending() const { return bPlacementSending; }
+    bool IsRuntimeBusinessDirty() const { return bRuntimeBusinessDirty; }
+    /** First device batch is in, or this level runs without a bound dataset (nothing to wait for). */
+    bool IsInitialLoadingSettled() const { return bInitialModelBaselineReady || bStartupLoadingSuspended; }
+    bool GetInitialModelLoadingProgress(int32& OutCompleted, int32& OutTotal) const
+    {
+        OutCompleted = LastModelLoadingCompleted;
+        OutTotal = LastModelLoadingTotal;
+        return LastModelLoadingTotal > 0;
+    }
+    /** After a level-switch cover lifts: show the model loading card if loading is still running. */
+    void ResumeModelLoadingCard();
     bool IsRuntimeWallSnapEnabled() const { return bEnableWallSnap; }
     bool IsRuntimeGridSnapEnabled() const { return bEnableGridSnap; }
     bool IsRuntimeEditModeActive() const { return bRuntimeEditMode; }
@@ -532,6 +562,9 @@ private:
 
     /** 首轮绑定核对为未绑定或后端暂不可达时释放全屏加载遮罩，仅保留顶部轻量胶囊提示。 */
     bool bStartupLoadingSuspended = false;
+    int32 LastModelLoadingCompleted = 0;
+    int32 LastModelLoadingTotal = 0;
+    FString LastModelLoadingFailure;
     bool bLevelStatusBannerDismissedByUser = false;
     uint8 LastLevelBannerKind = 0;
 
@@ -708,6 +741,11 @@ private:
     void CancelModelPlacement();
     void TickModelPlacement(APlayerController* PC, float DeltaTime);
     void ConfirmModelPlacement();
+    bool bPlacementIsLight = false;
+    void ConfirmLightPlacement();
+    int32 PlacedLightMax = 64;
+    int32 PlacedLightMaxShadowed = 16;
+    int32 PlacedLightSavesInFlight = 0;
 
     bool bRuntimeBindingRequestInFlight = false;
     /** Shipping startup binding may race backend/container readiness. */

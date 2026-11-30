@@ -4,6 +4,7 @@
 #include "OntoTwinRuntimeGizmo.h"
 #include "RuntimeEditor/RuntimeModelLibrary.h"
 #include "RuntimeEditor/OntoTwinWallRules.h"
+#include "ScenePresentation/OntoTwinPlacedLight.h"
 #include "Blueprint/WidgetBlueprintLibrary.h"
 #include "Engine/World.h"
 #include "Kismet/GameplayStatics.h"
@@ -18,9 +19,22 @@
 bool ATwinSceneManager::BeginModelPlacement(const FString& ModelKey, const FString& Label, bool bDrag)
 {
     if (!CanPlaceRuntimeModel() || bPlacementSending || bRuntimeEditSaving || bRuntimeDragging) return false;
-    const auto Entries = OntoTwinModelLibrary::List(ModelKey.StartsWith(TEXT("models:")));
-    if (!Entries.ContainsByPredicate([&](const auto& Entry) { return Entry.Key == ModelKey && Entry.Label == Label; }))
-        return false;
+    const bool bLight = OntoTwinPlacedLight::IsLightKey(ModelKey);
+    if (bLight)
+    {
+        FString Reason;
+        if (!CanAddPlacedLight(Reason))
+        {
+            if (RuntimeEditorPanel) RuntimeEditorPanel->ShowToast(Reason, EOntoTwinRuntimeToastType::Warning);
+            return false;
+        }
+    }
+    else
+    {
+        const auto Entries = OntoTwinModelLibrary::List(ModelKey.StartsWith(TEXT("models:")));
+        if (!Entries.ContainsByPredicate([&](const auto& Entry) { return Entry.Key == ModelKey && Entry.Label == Label; }))
+            return false;
+    }
 
     CancelModelPlacement();
     FActorSpawnParameters Params;
@@ -45,9 +59,12 @@ bool ATwinSceneManager::BeginModelPlacement(const FString& ModelKey, const FStri
     PlacementLabel = Label;
     PlacementProjectId = BoundProjectId;
     bPlacementDrag = bDrag;
+    bPlacementIsLight = bLight;
     PlacementId = FGuid::NewGuid().ToString(EGuidFormats::DigitsWithHyphens);
     UWidgetBlueprintLibrary::SetFocusToGameViewport();
-    RuntimeStatusMessage = TEXT("移动到放置位置，左键确认，Esc 取消");
+    RuntimeStatusMessage = bLight
+        ? TEXT("移到天花板、墙面或地面上，左键确认，Esc 取消")
+        : TEXT("移动到放置位置，左键确认，Esc 取消");
     if (RuntimeEditorPanel) RuntimeEditorPanel->ShowToast(RuntimeStatusMessage, EOntoTwinRuntimeToastType::Info);
     return true;
 }
@@ -66,6 +83,7 @@ void ATwinSceneManager::CancelModelPlacement()
     PlacementProjectId.Reset();
     bPlacementPositionFrozen = false;
     bPlacementDrag = false;
+    bPlacementIsLight = false;
     PlacementBusinessId.Reset();
     PlacementName.Reset();
     PlacementType.Reset();
@@ -135,6 +153,16 @@ void ATwinSceneManager::TickModelPlacement(APlayerController* PC, float DeltaTim
         if (!bHit)
         {
             if (bReleased) CancelModelPlacement();
+            return;
+        }
+        if (bPlacementIsLight)
+        {
+            // A light sits just off the surface it was dropped on and faces away from it:
+            // down from a ceiling, outwards from a wall, up from the floor (PRD 3.3).
+            const FVector Normal = Hit.ImpactNormal.GetSafeNormal();
+            PlacementPreview->SetActorLocationAndRotation(Hit.ImpactPoint + Normal * 8., Normal.Rotation());
+            if (!bOverPanel && (bReleased || (!bPlacementDrag && PC->WasInputKeyJustPressed(EKeys::LeftMouseButton))))
+                ConfirmLightPlacement();
             return;
         }
         FVector Location = Hit.ImpactPoint + FVector(0., 0., PlacementBottomOffset);

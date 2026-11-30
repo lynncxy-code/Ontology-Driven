@@ -754,6 +754,25 @@ class ProjectStorePG(ProjectStore):
             return "scene", pid
         raise ValueError(f"unknown_kind:{kind}")
 
+    def trash_restore_records(self, tid):
+        kind, data = self._parse_pg_tid(tid)
+        if kind is None:
+            return super().trash_restore_records(tid)
+        if kind not in ("instance", "batch"):
+            return data.get("pid"), []
+        with pg.get_conn() as conn, conn.cursor() as cur:
+            if kind == "instance":
+                cur.execute("""SELECT object_type_rid, render_config FROM instance
+                               WHERE project_id = %s AND id = %s AND deleted_at IS NOT NULL""",
+                            (data["pid"], data["iid"]))
+            else:
+                cur.execute("""SELECT object_type_rid, render_config FROM instance
+                               WHERE project_id = %s AND deleted_at IS NOT NULL
+                                 AND deleted_at BETWEEN to_timestamp(%s) AND to_timestamp(%s)""",
+                            (data["pid"], data["start"] / 1_000_000, data["end"] / 1_000_000))
+            return data["pid"], [{"object_type_rid": rid, "render_config": config or {}}
+                                 for rid, config in cur.fetchall()]
+
     def delete_trash(self, tid):
         kind, data = self._parse_pg_tid(tid)
         if kind is None:
@@ -851,11 +870,11 @@ class ProjectStorePG(ProjectStore):
                               (SELECT count(*) FROM object_type o
                                  WHERE o.project_id = p.id AND o.deleted_at IS NULL),
                               (SELECT count(*) FROM instance i
-                                 WHERE i.project_id = p.id AND i.deleted_at IS NULL AND i.object_type_rid IS DISTINCT FROM 'ontotwin.scene_object'),
+                                 WHERE i.project_id = p.id AND i.deleted_at IS NULL AND COALESCE(i.object_type_rid, '') NOT IN ('ontotwin.scene_object', 'ontotwin.placed_light')),
                               (SELECT count(DISTINCT i.zone_id) FROM instance i
-                                 WHERE i.project_id = p.id AND i.deleted_at IS NULL AND i.zone_id IS NOT NULL AND i.object_type_rid IS DISTINCT FROM 'ontotwin.scene_object'),
+                                 WHERE i.project_id = p.id AND i.deleted_at IS NULL AND i.zone_id IS NOT NULL AND COALESCE(i.object_type_rid, '') NOT IN ('ontotwin.scene_object', 'ontotwin.placed_light')),
                               (SELECT count(*) FROM instance i
-                                 WHERE i.project_id = p.id AND i.deleted_at IS NULL AND i.zone_id IS NULL AND i.object_type_rid IS DISTINCT FROM 'ontotwin.scene_object')
+                                 WHERE i.project_id = p.id AND i.deleted_at IS NULL AND i.zone_id IS NULL AND COALESCE(i.object_type_rid, '') NOT IN ('ontotwin.scene_object', 'ontotwin.placed_light'))
                        FROM project p WHERE p.deleted_at IS NULL""",
                 )
                 for pid, name, created, dataset, schema_version, tc, ic, zc, unzoned in cur.fetchall():

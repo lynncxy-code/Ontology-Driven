@@ -7,6 +7,7 @@ editing a roaming route and adjusting the lighting never conflict.
 
 import copy
 
+from .placed_lights import MAX_LIGHTS_RANGE, MAX_SHADOWED_RANGE
 from .validators import (
     COLOR_SHIFT_RANGE,
     EXPOSURE_BIAS_RANGE,
@@ -87,7 +88,10 @@ class EnvironmentService:
             "project_id": project.get("id"),
             "revision": environment["revision"],
             "lighting": environment["lighting"],
+            "placed_light_limits": environment["placed_light_limits"],
             "options": {
+                "max_lights": list(MAX_LIGHTS_RANGE),
+                "max_shadowed": list(MAX_SHADOWED_RANGE),
                 "presets": [{"id": key, "label": label} for key, label in LIGHTING_PRESETS],
                 "exposure_bias": list(EXPOSURE_BIAS_RANGE),
                 "color_shift": list(COLOR_SHIFT_RANGE),

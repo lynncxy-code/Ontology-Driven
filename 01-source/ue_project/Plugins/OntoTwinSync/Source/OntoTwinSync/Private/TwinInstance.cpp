@@ -25,6 +25,7 @@
 #include "GameFramework/Pawn.h"
 #include "Materials/MaterialInterface.h"
 #include "Materials/MaterialInstanceDynamic.h"
+#include "Engine/CollisionProfile.h"
 #include "UObject/ConstructorHelpers.h"
 #include "Engine/Engine.h"
 #include "Kismet/KismetMathLibrary.h"
@@ -46,6 +47,8 @@
 #include "Interfaces/IHttpResponse.h"
 #include "Blueprint/UserWidget.h"
 #include "GameFramework/PlayerController.h"
+#include "ScenePresentation/OntoTwinPlacedLight.h"
+#include "Materials/MaterialInstanceDynamic.h"
 
 namespace
 {
@@ -472,7 +475,11 @@ void ATwinInstance::InitializeTwin(
         *ContainerSlot);
 
     // ── 1. 加载主表现 ────────────────────────────────────────────────────
-    if (AssetPath.IsEmpty())
+    if (PlacedLight)
+    {
+        // 4.7 NEW-16: a placed light has no model; PrepareAsPlacedLight set up its icon.
+    }
+    else if (AssetPath.IsEmpty())
     {
         UE_LOG(LogTemp, Warning,
                TEXT("[孪生体] ⚠️  资产路径为空 (ID=%s)，使用默认立方体"), *InstanceId);
@@ -589,6 +596,14 @@ void ATwinInstance::ApplySnapshot(const TSharedPtr<FJsonObject>& Snapshot, bool 
     if ((*InterfacesObj)->TryGetObjectField(TEXT("I3D_Spatial"), SpatialObj))
     {
         ApplySpatialFromSnapshot(*SpatialObj);
+    }
+
+    // ── I3D_Light (4.7 NEW-16 placed light) ─────────────────────────────
+    const TSharedPtr<FJsonObject>* LightObj;
+    if ((*InterfacesObj)->TryGetObjectField(TEXT("I3D_Light"), LightObj))
+    {
+        PrepareAsPlacedLight();
+        PlacedLight->ApplyConfirmed(*LightObj);
     }
 
     // ── I3D_Visual ───────────────────────────────────────────────────────
@@ -847,8 +862,51 @@ void ATwinInstance::TriggerPresentationFx(const FString& FxName)
 // 资产加载
 // ═══════════════════════════════════════════════════════════════════════════
 
+void ATwinInstance::PrepareAsPlacedLight()
+{
+    if (PlacedLight) return;
+    ClearSingleAssetRepresentation();
+    PlacedLight = NewObject<UOntoTwinPlacedLightComponent>(this, TEXT("PlacedLight"), RF_Transient);
+    PlacedLight->SetupAttachment(GetRootComponent());
+    PlacedLight->RegisterComponent();
+    // A small sphere (25 cm) marks the light in F10 and makes it selectable. It must never
+    // cast shadows, or a shadowed point light would be blacked out by its own icon.
+    PlacedLightBulb = NewObject<UStaticMeshComponent>(this, TEXT("PlacedLightBulb"), RF_Transient);
+    PlacedLightBulb->SetupAttachment(GetRootComponent());
+    PlacedLightBulb->SetRelativeScale3D(FVector(.25));
+    PlacedLightBulb->SetCastShadow(false);
+    PlacedLightBulb->SetAffectDistanceFieldLighting(false);
+    PlacedLightBulb->SetCollisionProfileName(UCollisionProfile::BlockAllDynamic_ProfileName);
+    if (UStaticMesh* Bulb = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Sphere.Sphere")))
+        PlacedLightBulb->SetStaticMesh(Bulb);
+    if (UMaterialInterface* Base = LoadObject<UMaterialInterface>(nullptr, TEXT("/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial")))
+    {
+        UMaterialInstanceDynamic* Material = UMaterialInstanceDynamic::Create(Base, this);
+        Material->SetVectorParameterValue(TEXT("Color"), FLinearColor(1.f, .82f, .3f));
+        PlacedLightBulb->SetMaterial(0, Material);
+    }
+    PlacedLightBulb->RegisterComponent();
+    SetPlacedLightEditorVisible(false);
+}
+
+void ATwinInstance::SetPlacedLightEditorVisible(bool bVisible)
+{
+    if (!PlacedLightBulb) return;
+    PlacedLightBulb->SetVisibility(bVisible, false);
+    PlacedLightBulb->SetCollisionEnabled(bVisible ? ECollisionEnabled::QueryOnly : ECollisionEnabled::NoCollision);
+}
+
 bool ATwinInstance::InitializePlacementPreview(const FString& ModelKey)
 {
+    if (OntoTwinPlacedLight::IsLightKey(ModelKey))
+    {
+        PrepareAsPlacedLight();
+        PlacedLight->ApplyConfirmed(OntoTwinPlacedLight::DefaultLight(OntoTwinPlacedLight::LightTypeFromKey(ModelKey)));
+        SetPlacedLightEditorVisible(true);
+        SetActorEnableCollision(false);
+        SetActorTickEnabled(false);
+        return true;
+    }
     const bool bLoaded = LoadMeshFromPath(ModelKey);
     SetActorEnableCollision(false);
     SetActorTickEnabled(false);

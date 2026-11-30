@@ -57,6 +57,10 @@ constexpr double HoldBeforeOpenSeconds = 0.05;
 TAutoConsoleVariable<int32> CVarLevelSwitchDebugShots(
     TEXT("ot.LevelSwitch.DebugShots"), 0, TEXT("Save UI screenshots at each level-switch stage"));
 
+// ot.LevelSwitch.ForceMode cover|dissolve|fade: developer override of the web setting.
+TAutoConsoleVariable<FString> CVarLevelSwitchForceMode(
+    TEXT("ot.LevelSwitch.ForceMode"), TEXT(""), TEXT("Developer override of the entry transition (empty = web setting)"));
+
 void DebugShot(int32 SwitchIndex, const TCHAR* Stage)
 {
     if (CVarLevelSwitchDebugShots.GetValueOnGameThread() == 0) return;
@@ -528,6 +532,14 @@ void UOntoTwinLevelSwitchSubsystem::StartTransition()
     const FOntoTwinLevelOption Target = OptionFor(TargetMap);
     // Unbound target: always fade (D19). Unknown (lookup failed): default fade too.
     ActiveConfig = Target.State == EOntoTwinLevelBindingState::Bound ? Target.Transition : FOntoTwinLevelTransitionConfig();
+#if !UE_BUILD_SHIPPING
+    const FString Forced = CVarLevelSwitchForceMode.GetValueOnGameThread();
+    if (!Forced.IsEmpty())
+    {
+        ActiveConfig.Mode = Forced;
+        ActiveConfig.DurationSeconds = 1.0f;
+    }
+#endif
     ActiveMode = ActiveConfig.Mode;
     ActiveTransition = ResolveTransition(ActiveMode);
     ActiveDuration = FOntoTwinGlassRenderer::ShouldReduceMotion() ? 0.0f : ActiveConfig.DurationSeconds;
@@ -596,6 +608,9 @@ void UOntoTwinLevelSwitchSubsystem::OnSnapshotCaptured(int32 Width, int32 Height
 
 FText UOntoTwinLevelSwitchSubsystem::ProgressText() const
 {
+    // Before the load the scene manager is still the old level's: never show its counts.
+    const bool bArrived = Phase == EPhase::Waiting || Phase == EPhase::FadingOut;
+    if (!bArrived) return FText::FromString(TEXT("正在进入…"));
     int32 Completed = 0;
     int32 Total = 0;
     if (const ATwinSceneManager* Manager = FindSceneManager();
@@ -603,7 +618,7 @@ FText UOntoTwinLevelSwitchSubsystem::ProgressText() const
     {
         return FText::FromString(FString::Printf(TEXT("正在加载设备 %d / %d"), Completed, Total));
     }
-    return FText::FromString(Phase == EPhase::Waiting ? TEXT("正在加载设备…") : TEXT("正在进入…"));
+    return FText::FromString(TEXT("正在加载设备…"));
 }
 
 void UOntoTwinLevelSwitchSubsystem::ShowOverlay(float Opacity)

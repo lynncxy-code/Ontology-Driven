@@ -65,7 +65,7 @@ constexpr float BusinessTileWidth = 139.0f;
 constexpr float BusinessTileHeight = 36.0f;
 constexpr float BusinessTileGapX = 6.0f;
 constexpr float BusinessTileGapY = 5.0f;
-constexpr float ExitButtonWidth = 66.0f;
+constexpr float ExitButtonWidth = 52.0f;
 constexpr float ExitButtonHeight = 28.0f;
 constexpr float ExitConfirmCardWidth = 304.0f;
 
@@ -986,32 +986,16 @@ void UOntoTwinRuntimeDockWidget::BuildDefaultLayout()
     ExitAppButton->Configure(this, EOntoTwinRuntimeDockAction::RequestExit);
     ExitAppButton->SetStyle(BuildExitButtonStyle());
     ExitAppButton->SetAccessibleLabel(FText::FromString(TEXT("退出程序")));
-    UHorizontalBox* ExitContent = WidgetTree->ConstructWidget<UHorizontalBox>(
-        UHorizontalBox::StaticClass(), TEXT("RuntimeDockExitContent"));
-    ExitContent->SetVisibility(ESlateVisibility::SelfHitTestInvisible);
-    USizeBox* ExitIconBounds = WidgetTree->ConstructWidget<USizeBox>(
-        USizeBox::StaticClass(), TEXT("RuntimeDockExitIconBounds"));
-    ExitIconBounds->SetWidthOverride(12.0f);
-    ExitIconBounds->SetHeightOverride(12.0f);
-    UOntoTwinRuntimeDockIconWidget* ExitIcon =
-        WidgetTree->ConstructWidget<UOntoTwinRuntimeDockIconWidget>(
-            UOntoTwinRuntimeDockIconWidget::StaticClass(), TEXT("RuntimeDockExitIcon"));
-    ExitIcon->SetIcon(EOntoTwinRuntimeDockIcon::Exit);
-    ExitIconBounds->AddChild(ExitIcon);
-    UHorizontalBoxSlot* ExitIconSlot = ExitContent->AddChildToHorizontalBox(ExitIconBounds);
-    ExitIconSlot->SetVerticalAlignment(VAlign_Center);
     UTextBlock* ExitLabel = MakeText(
         TEXT("RuntimeDockExitLabel"), TEXT("退出"), 10.0f, false,
         FOntoTwinGlassTheme::PrimaryText());
-    UHorizontalBoxSlot* ExitLabelSlot = ExitContent->AddChildToHorizontalBox(ExitLabel);
-    ExitLabelSlot->SetVerticalAlignment(VAlign_Center);
-    ExitLabelSlot->SetPadding(FMargin(4.0f, 0.0f, 0.0f, 0.0f));
-    ExitAppButton->AddChild(ExitContent);
-    if (UButtonSlot* ExitButtonSlot = Cast<UButtonSlot>(ExitContent->Slot))
+    ExitLabel->SetJustification(ETextJustify::Center);
+    ExitAppButton->AddChild(ExitLabel);
+    if (UButtonSlot* ExitButtonSlot = Cast<UButtonSlot>(ExitLabel->Slot))
     {
         ExitButtonSlot->SetHorizontalAlignment(HAlign_Center);
         ExitButtonSlot->SetVerticalAlignment(VAlign_Center);
-        ExitButtonSlot->SetPadding(FMargin(6.0f, 0.0f));
+        ExitButtonSlot->SetPadding(FMargin(8.0f, 3.0f));
     }
     ExitBounds->AddChild(ExitAppButton);
     UHorizontalBoxSlot* ExitSlot = Header->AddChildToHorizontalBox(ExitBounds);
@@ -1085,27 +1069,10 @@ void UOntoTwinRuntimeDockWidget::BuildExitConfirmOverlay(UCanvasPanel* Root)
     CardStack->SetVisibility(ESlateVisibility::SelfHitTestInvisible);
     CardHitSurface->SetContent(CardStack);
 
-    UHorizontalBox* TitleRow = WidgetTree->ConstructWidget<UHorizontalBox>(
-        UHorizontalBox::StaticClass(), TEXT("RuntimeDockExitConfirmTitleRow"));
-    TitleRow->SetVisibility(ESlateVisibility::SelfHitTestInvisible);
-    USizeBox* TitleIconBounds = WidgetTree->ConstructWidget<USizeBox>(
-        USizeBox::StaticClass(), NAME_None);
-    TitleIconBounds->SetWidthOverride(15.0f);
-    TitleIconBounds->SetHeightOverride(15.0f);
-    UOntoTwinRuntimeDockIconWidget* TitleIcon =
-        WidgetTree->ConstructWidget<UOntoTwinRuntimeDockIconWidget>(
-            UOntoTwinRuntimeDockIconWidget::StaticClass(), NAME_None);
-    TitleIcon->SetIcon(EOntoTwinRuntimeDockIcon::Exit);
-    TitleIconBounds->AddChild(TitleIcon);
-    UHorizontalBoxSlot* TitleIconSlot = TitleRow->AddChildToHorizontalBox(TitleIconBounds);
-    TitleIconSlot->SetVerticalAlignment(VAlign_Center);
     UTextBlock* TitleText = MakeText(
         TEXT("RuntimeDockExitConfirmTitle"), TEXT("确认退出程序？"), 12.0f, true,
         FOntoTwinGlassTheme::PrimaryText());
-    UHorizontalBoxSlot* TitleTextSlot = TitleRow->AddChildToHorizontalBox(TitleText);
-    TitleTextSlot->SetVerticalAlignment(VAlign_Center);
-    TitleTextSlot->SetPadding(FMargin(7.0f, 0.0f, 0.0f, 0.0f));
-    CardStack->AddChildToVerticalBox(TitleRow);
+    CardStack->AddChildToVerticalBox(TitleText);
 
     UTextBlock* BodyText = MakeText(
         TEXT("RuntimeDockExitConfirmBody"),

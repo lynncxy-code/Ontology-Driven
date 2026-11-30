@@ -124,6 +124,8 @@ bool FOntoTwinDockExitAndBusinessBlocksTest::RunTest(const FString& Parameters)
     auto* CancelBtn = Cast<UButton>(Dock->WidgetTree->FindWidget(TEXT("RuntimeDockExitCancel")));
     auto* ConfirmBtn = Cast<UButton>(Dock->WidgetTree->FindWidget(TEXT("RuntimeDockExitConfirm")));
     TestNotNull(TEXT("Exit button exists"), ExitBtn);
+    TestNull(TEXT("Exit button renders text without leading icon"),
+        Dock->WidgetTree->FindWidget(TEXT("RuntimeDockExitIcon")));
     TestTrue(TEXT("Exit button has click handler"), ExitBtn && ExitBtn->OnClicked.IsBound());
     TestTrue(TEXT("Exit bounds is direct last child of Header outside NavRail"),
         Header && ExitBounds && NavRail

@@ -52,6 +52,57 @@ def write_json(path, data):
     os.replace(temporary, path)
 
 
+WEBUI_SETTINGS_SECTION = '/Script/WebUI.WebInterfaceSettings'
+
+
+def ensure_webui_unlicensed_config(project):
+    """Disable WebUI Accelerated Paint by default unless the project already set a key or preference."""
+    game_ini = Path(project).parent / 'Config/DefaultGame.ini'
+    no_links(game_ini)
+    target = disk_path(game_ini)
+    raw = ''
+    if target.is_file():
+        with target.open('rb') as stream:
+            raw = stream.read().decode('utf-8-sig')
+    nl = '\r\n' if ('\r\n' in raw or (not raw and os.name == 'nt')) else '\n'
+    lines = raw.splitlines() if raw else []
+    in_target = False
+    first_section_idx = None
+    for idx, line in enumerate(lines):
+        trimmed = line.strip()
+        if not trimmed or trimmed.startswith((';', '#')):
+            continue
+        if trimmed.startswith('[') and trimmed.endswith(']'):
+            sec = trimmed[1:-1].strip()
+            in_target = sec.casefold() == WEBUI_SETTINGS_SECTION.casefold()
+            if in_target and first_section_idx is None:
+                first_section_idx = idx
+            continue
+        if in_target and '=' in trimmed:
+            key, value = trimmed.split('=', 1)
+            key = key.strip().casefold()
+            value = value.strip().strip('"')
+            if key == 'bforcedisableacceleratedpaint':
+                return False
+            if key == 'licensekey' and value:
+                return False
+    if first_section_idx is not None:
+        updated_lines = [*lines[:first_section_idx + 1], 'bForceDisableAcceleratedPaint=True', *lines[first_section_idx + 1:]]
+        updated = nl.join(updated_lines) + (nl if raw.endswith(('\r\n', '\n')) else '')
+    elif not raw.strip():
+        updated = f'[{WEBUI_SETTINGS_SECTION}]{nl}bForceDisableAcceleratedPaint=True{nl}'
+    else:
+        updated = f"{raw.rstrip()}{nl}{nl}[{WEBUI_SETTINGS_SECTION}]{nl}bForceDisableAcceleratedPaint=True{nl}"
+    target.parent.mkdir(parents=True, exist_ok=True)
+    temporary = target.with_suffix(target.suffix + '.tmp')
+    with temporary.open('wb') as stream:
+        stream.write(updated.encode('utf-8'))
+        stream.flush()
+        os.fsync(stream.fileno())
+    os.replace(temporary, target)
+    return True
+
+
 def digest(path):
     value = hashlib.sha256()
     with disk_path(path).open('rb') as stream:
@@ -354,6 +405,7 @@ class Manager:
             state = self.state()
             project = Path(project).absolute()
             self.check_project(project)
+            ensure_webui_unlicensed_config(project)
             if str(project).casefold() not in {p.casefold() for p in state['projects']}:
                 state['projects'].append(str(project))
                 write_json(self.state_file, state)
@@ -517,12 +569,20 @@ class Manager:
                         '-cpf', f'/backup/{key}.tar', '-C', '/source', '.', timeout=1800)
             self.docker('run', '--rm', '--network', 'none', '--mount', f'type=bind,src={destination},dst=/backup,readonly',
                         '--entrypoint', 'tar', image, '-tf', f'/backup/{key}.tar', timeout=180)
+        seen_projects = set()
         for item in plans:
             source = Path(item['project']).parent / 'Plugins' / item['name']
             target = destination / 'projects' / str(item['index']) / item['name']
             copy_tree(source, target)
             project = Path(item['project'])
-            copy_file(project, target.parent / project.name)
+            if item['index'] not in seen_projects:
+                seen_projects.add(item['index'])
+                copy_file(project, target.parent / project.name)
+                game_ini = project.parent / 'Config/DefaultGame.ini'
+                no_links(game_ini)
+                if disk_path(game_ini).is_file():
+                    disk_path(target.parent / 'Config').mkdir(parents=True, exist_ok=True)
+                    copy_file(game_ini, target.parent / 'Config/DefaultGame.ini')
         hashes = {name: digest(p) for name, p in files(destination).items()}
         write_json(destination / 'backup.json', {'created_at': time.strftime('%Y-%m-%d %H:%M:%S'),
                                                'instance_id': state['instance_id'], 'hashes': hashes, 'plans': plans})
@@ -563,6 +623,8 @@ class Manager:
             self.mark(transaction, 'installing_plugins')
             target.rename(parked)
             prepared.rename(target)
+        for project in dict.fromkeys(Path(item['project']) for item in transaction['plans']):
+            ensure_webui_unlicensed_config(project)
 
     def update(self, release, all_projects_confirmed=False):
         with self.locked():

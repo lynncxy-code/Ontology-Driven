@@ -7,7 +7,10 @@ from pathlib import Path
 from unittest.mock import patch
 import zipfile
 
-from manager import Manager, UpdateError, digest, disk_path, read_json, safe_name, verify_directory, write_json
+from manager import (
+    Manager, UpdateError, digest, disk_path, ensure_webui_unlicensed_config,
+    read_json, safe_name, verify_directory, write_json,
+)
 
 
 class PackageTests(unittest.TestCase):
@@ -172,6 +175,47 @@ class PackageTests(unittest.TestCase):
         self.assertEqual((installed / 'OntoTwinSync.uplugin').read_text(), 'new')
         self.assertEqual(len(list((project.parent / 'Plugins').rglob('*.uplugin'))), 1)
         self.assertEqual((Path(tx['plans'][0]['parked']) / 'OntoTwinSync.uplugin').read_text(), 'old')
+        game_ini = (project.parent / 'Config/DefaultGame.ini').read_text('utf-8')
+        self.assertIn('[/Script/WebUI.WebInterfaceSettings]', game_ini)
+        self.assertIn('bForceDisableAcceleratedPaint=True', game_ini)
+
+    def test_webui_unlicensed_config_preserves_existing_comments_and_respects_license_or_explicit_choice(self):
+        project = self.root / 'NewUE/MyApp.uproject'
+        project.parent.mkdir(parents=True)
+        write_json(project, {'EngineAssociation': '5.6'})
+        game_ini = project.parent / 'Config/DefaultGame.ini'
+        game_ini.parent.mkdir()
+        original = '[OntoTwin.Connection]\n# keep this comment\nBackendBaseUrl="http://127.0.0.1:5501"\n'
+        game_ini.write_text(original, encoding='utf-8')
+
+        self.assertTrue(ensure_webui_unlicensed_config(project))
+        updated = game_ini.read_text('utf-8')
+        self.assertTrue(updated.startswith(original.rstrip()))
+        self.assertIn('[/Script/WebUI.WebInterfaceSettings]\nbForceDisableAcceleratedPaint=True\n', updated)
+        # Idempotent on second run.
+        self.assertFalse(ensure_webui_unlicensed_config(project))
+        self.assertEqual(game_ini.read_text('utf-8'), updated)
+
+        # Respect an existing non-empty LicenseKey.
+        licensed = '[/Script/WebUI.WebInterfaceSettings]\nLicenseKey="ABCDEF012345"\nProjectKey="112233"\n'
+        game_ini.write_text(licensed, encoding='utf-8')
+        self.assertFalse(ensure_webui_unlicensed_config(project))
+        self.assertEqual(game_ini.read_text('utf-8'), licensed)
+
+        # Respect an explicit False setting.
+        explicit_false = '[/Script/WebUI.WebInterfaceSettings]\nbForceDisableAcceleratedPaint=False\n'
+        game_ini.write_text(explicit_false, encoding='utf-8')
+        self.assertFalse(ensure_webui_unlicensed_config(project))
+        self.assertEqual(game_ini.read_text('utf-8'), explicit_false)
+
+        # Existing section without key gets key inserted cleanly.
+        partial_sec = '[/Script/WebUI.WebInterfaceSettings]\nbCopySubresourceRegion=False\n'
+        game_ini.write_text(partial_sec, encoding='utf-8')
+        self.assertTrue(ensure_webui_unlicensed_config(project))
+        self.assertEqual(
+            game_ini.read_text('utf-8'),
+            '[/Script/WebUI.WebInterfaceSettings]\nbForceDisableAcceleratedPaint=True\nbCopySubresourceRegion=False\n',
+        )
 
 
 if __name__ == '__main__': unittest.main()

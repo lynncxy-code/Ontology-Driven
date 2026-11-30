@@ -2,15 +2,14 @@
 .env-workspace{flex:1;min-height:0;overflow:auto;background:var(--bg-2)}
 .env-console{max-width:1120px;margin:0 auto;padding:var(--s6)}
 .env-topbar{display:flex;align-items:flex-start;justify-content:space-between;gap:var(--s4);margin-bottom:var(--s5)}
-.env-eyebrow{font-size:var(--t-md);font-weight:600;color:var(--ink)}
-.env-lead{margin:var(--s1) 0 0;color:var(--ink-2);font-size:var(--t-sm)}
+.env-eyebrow{font-size:var(--t-md);font-weight:600;color:var(--ink);display:inline-flex;align-items:center;gap:var(--s1)}
 .env-actions{display:flex;align-items:center;gap:var(--s2);flex-wrap:wrap;justify-content:flex-end}
 .env-save-state,.env-revision,.env-muted{font-size:var(--t-xs);color:var(--ink-3)}
 .env-save-state.dirty{color:var(--warn)}
 .env-grid{display:grid;grid-template-columns:minmax(0,3fr) minmax(0,2fr);gap:var(--s4);align-items:start}
 .env-card{background:var(--bg);border:1px solid var(--line);border-radius:var(--r-lg);padding:var(--s5)}
 .env-card-head{display:flex;align-items:center;justify-content:space-between}
-.env-card-title{margin:0 0 var(--s3);font-size:var(--t-base);font-weight:600}
+.env-card-title{margin:0 0 var(--s3);font-size:var(--t-base);font-weight:600;display:inline-flex;align-items:center;gap:var(--s1)}
 .env-card-head .env-card-title{margin-bottom:0}
 .env-gap{margin-top:var(--s6);margin-bottom:var(--s1)}
 .env-presets{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:var(--s2)}
@@ -18,11 +17,12 @@
 .env-preset:hover{background:var(--bg-3)}
 .env-preset.active{border-color:var(--ink);box-shadow:inset 0 0 0 1px var(--ink)}
 .env-preset:focus-visible{outline:none;box-shadow:0 0 0 3px rgba(26,26,26,.12)}
-.env-preset-name{font-weight:600;font-size:var(--t-base);display:flex;flex-wrap:wrap;align-items:center;gap:var(--s1)}
+.env-preset{position:relative;flex-direction:row;align-items:center;justify-content:space-between}
+.env-preset-name{font-weight:600;font-size:var(--t-base)}
+.env-preset-marks{display:flex;align-items:center;gap:var(--s1)}
 .env-tag{font-size:var(--t-xs);font-weight:500;line-height:1.4;padding:0 6px;border-radius:999px;border:1px solid var(--line-2);color:var(--ink-2)}
 .env-tag-live{border-color:var(--ink);color:var(--ink)}
 .env-tag-dirty{border-color:var(--warn);color:var(--warn)}
-.env-preset-hint{font-size:var(--t-xs);color:var(--ink-2);line-height:1.45}
 .env-param{margin-bottom:var(--s4)}
 .env-param-head{display:flex;justify-content:space-between;align-items:baseline;margin-bottom:var(--s1)}
 .env-param-head label{font-weight:500}
@@ -40,3 +40,13 @@
 .env-client-body{display:flex;flex-direction:column;gap:2px;font-size:var(--t-sm);min-width:0}
 .env-empty{padding:var(--s8);text-align:center;color:var(--ink-2)}
 @media(max-width:900px){.env-grid{grid-template-columns:1fr}.env-topbar{flex-direction:column}.env-actions{justify-content:flex-start}}
+
+/* 悬停说明（替代原生 title，见 ontotwin-ui 3.6）：必要的解释才放这里，默认不占版面。 */
+.env-tip{display:inline-flex;align-items:center;justify-content:center;width:14px;height:14px;border:1px solid var(--line-2);border-radius:50%;font-size:10px;font-weight:600;color:var(--ink-3);cursor:help;position:relative}
+.env-tip:hover,.env-tip:focus-visible{color:var(--ink);border-color:var(--ink);outline:none}
+.env-has-tip{position:relative;cursor:help}
+.env-mark{position:relative}
+.env-tip::after,.env-preset::after,.env-has-tip::after,.env-mark::after{content:attr(data-tip);position:absolute;left:50%;top:calc(100% + 6px);transform:translateX(-50%);z-index:20;width:max-content;max-width:260px;padding:6px 8px;border-radius:var(--r-md);background:var(--ink);color:var(--bg);font-size:var(--t-xs);font-weight:400;line-height:1.5;text-align:left;white-space:normal;pointer-events:none;opacity:0;visibility:hidden;transition:opacity .12s}
+.env-tip:hover::after,.env-tip:focus-visible::after,.env-has-tip:hover::after,.env-mark:hover::after,.env-preset:hover::after{opacity:1;visibility:visible}
+.env-preset:has(.env-mark:hover)::after{opacity:0;visibility:hidden}
+.env-preset:not([data-tip])::after,.env-preset[data-tip=""]::after{display:none}

@@ -37,10 +37,9 @@
     template: `
       <div class="env-console">
         <header class="env-topbar">
-          <div>
-            <span class="env-eyebrow">全局灯光</span>
-            <p class="env-lead">在这里设定灯光，UE 约 1 秒内生效。UE 的 Tab 面板里也能临时切换方案，但不会保存。</p>
-          </div>
+          <span class="env-eyebrow">全局灯光
+            <span class="env-tip" tabindex="0" data-tip="保存后 UE 约 1 秒内生效。UE 的 Tab 面板里也能临时切换方案，但不会保存。">?</span>
+          </span>
           <div class="env-actions">
             <span class="env-save-state" :class="{dirty}">{{ dirty ? dirtyText : '已保存' }}</span>
             <span class="env-revision">版本 {{ state.revision }}</span>
@@ -60,22 +59,22 @@
             <div class="env-presets" role="radiogroup" aria-label="灯光方案">
               <button v-for="item in state.options.presets" :key="item.id" type="button" role="radio"
                 class="env-preset" :class="{active:draft.preset===item.id}" :aria-checked="draft.preset===item.id"
-                @click="draft.preset=item.id">
-                <span class="env-preset-name">{{ item.label }}
-                  <span v-if="state.saved.preset===item.id" class="env-tag env-tag-live">当前生效</span>
-                  <span v-else-if="draft.preset===item.id" class="env-tag">保存后生效</span>
-                  <span v-if="presetUnsaved(item.id)" class="env-tag env-tag-dirty">参数未保存</span>
-                  <span v-else-if="presetTuned(item.id)" class="env-tag">已微调</span>
+                :data-tip="presetHint(item.id)" @click="draft.preset=item.id">
+                <span class="env-preset-name">{{ item.label }}</span>
+                <span class="env-preset-marks">
+                  <span v-if="state.saved.preset===item.id" class="env-tag env-tag-live">生效中</span>
+                  <span v-if="presetUnsaved(item.id)" class="dot dot-warn env-mark" aria-label="参数未保存" data-tip="参数未保存"></span>
+                  <span v-else-if="presetTuned(item.id)" class="dot dot-muted env-mark" aria-label="已微调" data-tip="已微调"></span>
                 </span>
-                <span class="env-preset-hint">{{ presetHint(item.id) }}</span>
               </button>
             </div>
 
             <div class="env-card-head env-gap">
-              <h2 class="env-card-title">「{{ presetLabel(draft.preset) }}」的参数</h2>
-              <button class="btn btn-sm" type="button" :disabled="state.saving||!presetTuned(draft.preset)" @click="resetCurrent">本方案参数归零</button>
+              <h2 class="env-card-title">{{ presetLabel(draft.preset) }}
+                <span class="env-tip" tabindex="0" data-tip="每个方案各记一套参数。0 为方案本来的样子。">?</span>
+              </h2>
+              <button class="btn btn-sm" type="button" :disabled="state.saving||!presetTuned(draft.preset)" @click="resetCurrent">归零</button>
             </div>
-            <p class="env-hint">每个方案各记一套参数，切换方案时显示该方案自己的数值。数值是在方案效果上的微调，0 表示方案本来的样子。</p>
             <div class="env-param">
               <div class="env-param-head">
                 <label for="env-exposure">整体亮度</label>
@@ -83,7 +82,7 @@
               </div>
               <input id="env-exposure" type="range" step="0.1" v-model.number="current.exposure_bias"
                 :min="state.options.exposure_bias[0]" :max="state.options.exposure_bias[1]">
-              <div class="env-scale"><span>更暗</span><span>0 为原样</span><span>更亮</span></div>
+              <div class="env-scale"><span>暗</span><span>亮</span></div>
             </div>
             <div class="env-param">
               <div class="env-param-head">
@@ -92,20 +91,20 @@
               </div>
               <input id="env-color" type="range" step="0.05" v-model.number="current.color_shift"
                 :min="state.options.color_shift[0]" :max="state.options.color_shift[1]">
-              <div class="env-scale"><span>偏冷</span><span>0 为原样</span><span>偏暖</span></div>
+              <div class="env-scale"><span>冷</span><span>暖</span></div>
             </div>
-            <label class="env-check"><input type="checkbox" v-model="current.shadows">主太阳投射阴影</label>
-            <p class="env-hint">关掉后主太阳不再产生阴影；打开时保持关卡和方案本来的阴影设置。</p>
+            <label class="env-check"><input type="checkbox" v-model="current.shadows">主太阳阴影</label>
           </section>
 
           <section class="env-card">
             <div class="env-card-head">
-              <h2 class="env-card-title">UE 生效情况</h2>
-              <span class="env-muted">每 3 秒刷新</span>
+              <h2 class="env-card-title">UE 生效情况
+                <span class="env-tip" tabindex="0" data-tip="每台连着这个数据集的 UE 实际在用的灯光，每 3 秒刷新。">?</span>
+              </h2>
             </div>
             <p class="env-summary">{{ summaryText }}</p>
-            <div v-if="state.runtime.baked_lighting" class="env-warn">
-              灯光含烘焙，部分效果不生效：关卡的主太阳是静态或固定光源，它的光影提前算好“画”在了模型上，切夜晚或关阴影时可能残留亮面。
+            <div v-if="state.runtime.baked_lighting" class="env-warn">灯光含烘焙，部分效果不生效
+              <span class="env-tip" tabindex="0" data-tip="主太阳是静态或固定光源，光影提前“画”在了模型上，切夜晚或关阴影时可能残留亮面。">?</span>
             </div>
             <ul v-if="state.runtime.clients.length" class="env-clients">
               <li v-for="(item,index) in state.runtime.clients" :key="item.run_id||'legacy'">
@@ -113,11 +112,10 @@
                 <div class="env-client-body">
                   <strong>第 {{ index+1 }} 台{{ item.ue_project_name ? ' · '+item.ue_project_name : '' }}</strong>
                   <span>{{ clientLine(item) }}</span>
-                  <span v-if="item.missing_targets.length" class="env-muted">关卡里没有：{{ item.missing_targets.map(targetLabel).join('、') }}（其余部分照常生效）</span>
+                  <span v-if="item.missing_targets.length" class="env-muted env-has-tip" data-tip="关卡里没有这些对象，其余部分照常生效。">缺：{{ item.missing_targets.map(targetLabel).join('、') }}</span>
                 </div>
               </li>
             </ul>
-            <p v-else class="env-hint">没有 UE 连着这个数据集。打开 UE 程序后，这里会显示每台的灯光状态。</p>
           </section>
         </div>
       </div>`,

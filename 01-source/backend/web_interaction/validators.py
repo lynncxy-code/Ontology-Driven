@@ -15,6 +15,8 @@ TRIGGERS = {
 ZONE_LEVELS = {"building", "floor", "room", "area", "custom"}
 SCOPE_EFFECTS = {"web_only", "web_and_scene"}
 SCENE_BEHAVIORS = {"isolate_focus", "highlight", "web_only"}
+# Instances that never join business views: F10 scenery and placed lights (NEW-16).
+NON_BUSINESS_TYPES = {"ontotwin.scene_object", "ontotwin.placed_light"}
 ID_RE = re.compile(r"^[A-Za-z0-9_.:/-]{1,128}$")
 
 
@@ -193,7 +195,7 @@ def business_view_members(project, business_view, zones=None):
         for zone_id in group.get("zone_ids") or []:
             permitted_zones.update(zone_descendants(zones, str(zone_id)))
         for instance_id, instance in instances.items():
-            if (instance or {}).get("object_type_rid") == "ontotwin.scene_object":
+            if (instance or {}).get("object_type_rid") in NON_BUSINESS_TYPES:
                 continue
             if group.get("zone_ids") and str((instance or {}).get("zone_id") or "") not in permitted_zones:
                 continue
@@ -254,7 +256,7 @@ def validate_config(project, value):
 
     zones = zone_catalog(project)
     instance_ids = {iid for iid, rec in (project.get("instances") or {}).items()
-                    if rec.get("object_type_rid") != "ontotwin.scene_object"}
+                    if rec.get("object_type_rid") not in NON_BUSINESS_TYPES}
     type_ids = set((project.get("object_types") or {}).keys())
     for index, view in enumerate(config["business_views"]):
         path = f"business_views[{index}]"

@@ -400,6 +400,8 @@ class OverlayService:
         instance = (project.get("instances") or {}).get(instance_id)
         if not instance:
             raise OverlayNotFoundError("当前项目中不存在该实例")
+        if instance.get("object_type_rid") == "ontotwin.placed_light":
+            raise OverlayNotFoundError("当前项目中不存在该实例")
         if instance.get("object_type_rid") == "ontotwin.scene_object":
             raise OverlayValidationError([{"path": "instance_id", "message": "请在实例详情绑定业务编号，或在运行中的三维场景按 F10 进入编辑模式补填"}])
         return instance
@@ -424,7 +426,8 @@ class OverlayService:
 
         instances = [
             rec for rec in (project.get("instances") or {}).values()
-            if rec.get("object_type_rid") == object_type_rid and object_type_rid != "ontotwin.scene_object"
+            if rec.get("object_type_rid") == object_type_rid
+            and object_type_rid not in ("ontotwin.scene_object", "ontotwin.placed_light")
         ]
         instances.sort(key=lambda item: str(item.get("display_name") or item.get("id") or ""))
         if instance is None and instances:

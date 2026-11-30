@@ -2,6 +2,7 @@ from flask import Blueprint, jsonify, request
 
 from project_store import ProjectMismatch
 
+from .placed_lights_api import register_placed_light_web_routes
 from .service import EnvironmentConflictError, EnvironmentNotFoundError, EnvironmentService
 from .validators import EnvironmentValidationError
 
@@ -39,5 +40,6 @@ def register_scene_presentation_routes(app, project_store, list_runtime_statuses
             data.get("expected_project_id"),
         ))
 
+    register_placed_light_web_routes(blueprint, project_store)
     app.register_blueprint(blueprint)
     return service

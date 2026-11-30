@@ -8,6 +8,8 @@ from tenant_api import ApiError
 
 def attachment_reasons(project, iid, record, runtime_status=None, *, for_deletion=False):
     reasons = []
+    # A placed light only belongs to a room for grouping; it carries no business data (NEW-16).
+    is_light = record.get("object_type_rid") == "ontotwin.placed_light"
     if has_external_realtime_data(iid, runtime_status):
         reasons.append("外部实时数据（外部系统按此编号推送）。删除后外部推送将对不上。"
                        if for_deletion else "正在接收外部实时数据")
@@ -15,7 +17,7 @@ def attachment_reasons(project, iid, record, runtime_status=None, *, for_deletio
     panel = (config.get("interface_overrides") or {}).get("I3D_Overlay") or {}
     if panel.get("values"):
         reasons.append("已配置信息面板")
-    if record.get("zone_id"):
+    if record.get("zone_id") and not is_light:
         reasons.append("已设置业务分区")
     if record.get("component_id") or any(c.get("bound_instance_id") == iid for c in project.get("components", {}).values()):
         reasons.append("已绑定构件")
@@ -76,7 +78,7 @@ def checked_ids(data):
     return list(dict.fromkeys(ids))
 
 
-def register_object_changes(app, scene_store, scene_type, caps, snapshot, get_runtime_status):
+def register_object_changes(app, scene_store, scene_type, caps, snapshot, get_runtime_status, restore_guard=None):
     @app.post("/api/v2/runtime-editor/objects/<action>")
     def change_objects(action):
         if action not in {"inspect", "delete", "restore", "identity"}:
@@ -107,6 +109,8 @@ def register_object_changes(app, scene_store, scene_type, caps, snapshot, get_ru
                                                  for_deletion=action in {"inspect", "delete"})
                     info.append({"id": iid, "name": rec.get("display_name") or iid,
                                  "scenery": rec.get("object_type_rid") == scene_type, "reasons": reasons})
+                if action == "restore" and restore_guard is not None:
+                    restore_guard(project, [deleted[iid] for iid in ids if iid not in instances and iid in deleted])
                 if action == "delete" and any(i["reasons"] for i in info) and data.get("confirm_business") is not True:
                     raise ApiError(409, "该实例已挂接业务数据，请确认后删除", "confirmation_required", objects=info)
                 if action != "identity":

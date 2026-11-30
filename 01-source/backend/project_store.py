@@ -508,7 +508,7 @@ class ProjectStore:
                     p = json.load(f)
                 ds = p.get("dataset") or {}
                 insts = {iid: rec for iid, rec in (p.get("instances") or {}).items()
-                         if rec.get("object_type_rid") != "ontotwin.scene_object"}
+                         if rec.get("object_type_rid") not in ("ontotwin.scene_object", "ontotwin.placed_light")}
                 zones = {r.get("zone_id") for r in insts.values() if isinstance(r, dict) and r.get("zone_id")}
                 unzoned = sum(1 for r in insts.values() if isinstance(r, dict) and not r.get("zone_id"))
                 out.append({
@@ -660,6 +660,18 @@ class ProjectStore:
             raise ValueError(f"unknown_kind:{kind}")
         trash.delete(tid)
         return kind, pid
+
+    def trash_restore_records(self, tid):
+        """Instance records a restore of ``tid`` would bring back (none for a whole project)."""
+        trash = getattr(self, "_trash", None)
+        entry, payload = trash.get_snapshot(tid) if trash is not None else (None, None)
+        if not entry or not isinstance(payload, dict):
+            return None, []
+        if entry.get("kind") == "instance":
+            return entry.get("project_id"), [payload.get("record") or {}]
+        if entry.get("kind") == "scene":
+            return entry.get("project_id"), list((payload.get("instances") or {}).values())
+        return entry.get("project_id"), []
 
     def delete_trash(self, tid):
         trash = getattr(self, "_trash", None)

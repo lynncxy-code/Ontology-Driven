@@ -323,6 +323,9 @@ protected:
 
     UPROPERTY(Transient)
     class UOntoTwinPlacedLightComponent* PlacedLight = nullptr;
+    /** F10 icon of a placed light; the root mesh stays empty because its scale is the actor scale. */
+    UPROPERTY(Transient)
+    UStaticMeshComponent* PlacedLightBulb = nullptr;
 
     /** 直接绑定 SkeletalMesh 时使用；不自动推断动画。 */
     UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="孪生体", meta=(AllowPrivateAccess="true"))

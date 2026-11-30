@@ -98,11 +98,18 @@ bool FOntoTwinPlacedLightSnapshotTest::RunTest(const FString& Parameters)
         Instance->GetActorForwardVector().Equals(FVector(0, 0, -1), 0.01));
 
     Instance->SetPlacedLightEditorVisible(false);
-    const UStaticMeshComponent* Bulb = Instance->FindComponentByClass<UStaticMeshComponent>();
+    const UStaticMeshComponent* Bulb = nullptr;
+    for (UStaticMeshComponent* Mesh : TInlineComponentArray<UStaticMeshComponent*>(Instance))
+        if (Mesh->GetFName() == TEXT("PlacedLightBulb")) Bulb = Mesh;
     if (TestNotNull(TEXT("Bulb icon"), Bulb))
     {
         TestFalse(TEXT("Icon hidden outside F10"), Bulb->IsVisible());
         TestFalse(TEXT("Icon never casts shadows"), Bulb->CastShadow != 0);
+        TestTrue(TEXT("Icon stays 25 cm whatever the actor scale"), Bulb->GetRelativeScale3D().Equals(FVector(.25)));
+        Instance->SetPlacedLightEditorVisible(true);
+        TestTrue(TEXT("Icon shown in F10"), Bulb->IsVisible());
+        TestTrue(TEXT("Icon clickable in F10"), Bulb->GetCollisionEnabled() != ECollisionEnabled::NoCollision);
+        Instance->SetPlacedLightEditorVisible(false);
     }
 
     // Preview shows unsaved values; revert goes back to what was confirmed.

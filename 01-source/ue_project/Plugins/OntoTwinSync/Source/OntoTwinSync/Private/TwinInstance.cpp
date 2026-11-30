@@ -25,6 +25,7 @@
 #include "GameFramework/Pawn.h"
 #include "Materials/MaterialInterface.h"
 #include "Materials/MaterialInstanceDynamic.h"
+#include "Engine/CollisionProfile.h"
 #include "UObject/ConstructorHelpers.h"
 #include "Engine/Engine.h"
 #include "Kismet/KismetMathLibrary.h"
@@ -868,32 +869,31 @@ void ATwinInstance::PrepareAsPlacedLight()
     PlacedLight = NewObject<UOntoTwinPlacedLightComponent>(this, TEXT("PlacedLight"), RF_Transient);
     PlacedLight->SetupAttachment(GetRootComponent());
     PlacedLight->RegisterComponent();
-    // A small sphere marks the light in F10 and makes it selectable. It must never
+    // A small sphere (25 cm) marks the light in F10 and makes it selectable. It must never
     // cast shadows, or a shadowed point light would be blacked out by its own icon.
-    UStaticMesh* Bulb = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Sphere.Sphere"));
-    if (Bulb && MeshComponent)
+    PlacedLightBulb = NewObject<UStaticMeshComponent>(this, TEXT("PlacedLightBulb"), RF_Transient);
+    PlacedLightBulb->SetupAttachment(GetRootComponent());
+    PlacedLightBulb->SetRelativeScale3D(FVector(.25));
+    PlacedLightBulb->SetCastShadow(false);
+    PlacedLightBulb->SetAffectDistanceFieldLighting(false);
+    PlacedLightBulb->SetCollisionProfileName(UCollisionProfile::BlockAllDynamic_ProfileName);
+    if (UStaticMesh* Bulb = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Sphere.Sphere")))
+        PlacedLightBulb->SetStaticMesh(Bulb);
+    if (UMaterialInterface* Base = LoadObject<UMaterialInterface>(nullptr, TEXT("/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial")))
     {
-        ActiveRepresentationKind = ERepresentationKind::StaticMesh;
-        MeshComponent->SetStaticMesh(Bulb);
-        MeshComponent->SetRelativeScale3D(FVector(.25));
-        MeshComponent->SetCastShadow(false);
-        MeshComponent->SetAffectDistanceFieldLighting(false);
-        if (UMaterialInterface* Base = LoadObject<UMaterialInterface>(nullptr, TEXT("/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial")))
-        {
-            UMaterialInstanceDynamic* Material = UMaterialInstanceDynamic::Create(Base, this);
-            Material->SetVectorParameterValue(TEXT("Color"), FLinearColor(1.f, .82f, .3f));
-            MeshComponent->SetMaterial(0, Material);
-        }
-        CacheOriginalMaterials();
+        UMaterialInstanceDynamic* Material = UMaterialInstanceDynamic::Create(Base, this);
+        Material->SetVectorParameterValue(TEXT("Color"), FLinearColor(1.f, .82f, .3f));
+        PlacedLightBulb->SetMaterial(0, Material);
     }
+    PlacedLightBulb->RegisterComponent();
     SetPlacedLightEditorVisible(false);
 }
 
 void ATwinInstance::SetPlacedLightEditorVisible(bool bVisible)
 {
-    if (!PlacedLight || !MeshComponent) return;
-    MeshComponent->SetVisibility(bVisible, false);
-    MeshComponent->SetCollisionEnabled(bVisible ? ECollisionEnabled::QueryOnly : ECollisionEnabled::NoCollision);
+    if (!PlacedLightBulb) return;
+    PlacedLightBulb->SetVisibility(bVisible, false);
+    PlacedLightBulb->SetCollisionEnabled(bVisible ? ECollisionEnabled::QueryOnly : ECollisionEnabled::NoCollision);
 }
 
 bool ATwinInstance::InitializePlacementPreview(const FString& ModelKey)

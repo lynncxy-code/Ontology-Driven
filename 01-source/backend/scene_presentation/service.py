@@ -1,4 +1,4 @@
-"""Scene presentation service: environment lighting (4.7 NEW-15).
+"""Scene presentation service: environment lighting (4.7 NEW-15) and weather (NEW-17).
 
 ``scene_interactions.environment`` carries its own ``revision``. Saving checks
 only that revision and never reads or bumps ``scene_interactions.revision``, so
@@ -12,6 +12,8 @@ from .validators import (
     COLOR_SHIFT_RANGE,
     EXPOSURE_BIAS_RANGE,
     LIGHTING_PRESETS,
+    WEATHER_INTENSITIES,
+    WEATHER_TYPES,
     EnvironmentValidationError,
     environment_with_defaults,
     validate_environment_update,
@@ -58,14 +60,35 @@ def summarize_runtime_clients(statuses):
             "baked_lighting": bool((environment or {}).get("baked_lighting")),
             "environment_revision": (environment or {}).get("environment_revision"),
             "missing_targets": list((environment or {}).get("missing_targets") or []),
+            # NEW-17. None = this UE's plugin predates weather and did not say.
+            "weather_available": (environment or {}).get("weather_available"),
+            "weather_type": (environment or {}).get("weather_type"),
+            "weather_intensity": (environment or {}).get("weather_intensity"),
+            "weather_temporary": bool((environment or {}).get("weather_temporary")),
         })
     clients.sort(key=lambda item: item["run_id"])
+    reporting = [item for item in clients if item["weather_available"] is not None]
     return {
         "online_count": len(clients),
-        "temporary_count": sum(1 for item in clients if item["temporary"]),
+        "temporary_count": sum(1 for item in clients if item["temporary"] or item["weather_temporary"]),
         "baked_lighting": any(item["baked_lighting"] for item in clients),
+        "weather": weather_availability(reporting),
         "clients": clients,
     }
+
+
+def weather_availability(reporting):
+    """``unknown`` (no UE says), ``none`` (gray), ``some`` or ``all`` (PRD 4.3)."""
+    available = sum(1 for item in reporting if item["weather_available"])
+    if not reporting:
+        state = "unknown"
+    elif not available:
+        state = "none"
+    elif available < len(reporting):
+        state = "some"
+    else:
+        state = "all"
+    return {"state": state, "reporting_count": len(reporting), "available_count": available}
 
 
 class EnvironmentService:
@@ -89,10 +112,13 @@ class EnvironmentService:
             "revision": environment["revision"],
             "lighting": environment["lighting"],
             "placed_light_limits": environment["placed_light_limits"],
+            "weather": environment["weather"],
             "options": {
                 "max_lights": list(MAX_LIGHTS_RANGE),
                 "max_shadowed": list(MAX_SHADOWED_RANGE),
                 "presets": [{"id": key, "label": label} for key, label in LIGHTING_PRESETS],
+                "weather_types": [{"id": key, "label": label} for key, label in WEATHER_TYPES],
+                "weather_intensities": [{"id": key, "label": label} for key, label in WEATHER_INTENSITIES],
                 "exposure_bias": list(EXPOSURE_BIAS_RANGE),
                 "color_shift": list(COLOR_SHIFT_RANGE),
             },

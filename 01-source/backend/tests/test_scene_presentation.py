@@ -1,4 +1,4 @@
-"""4.7 NEW-15 environment lighting: storage, validation, projection, multi-UE summary."""
+"""4.7 NEW-15 lighting and NEW-17 weather: storage, validation, projection, multi-UE summary."""
 
 import math
 import os
@@ -52,6 +52,7 @@ def projected(value):
 NIGHT = "environment.lighting.adjustments.night"
 # NEW-16 default placed-light limits, carried in every environment view.
 LIMITS = {"max_lights": 64, "max_shadowed": 16}
+CLEAR = {"type": "clear", "intensity": "medium"}
 
 
 def heartbeat(environment=None):
@@ -209,7 +210,8 @@ class ScenePresentationTestCase(unittest.TestCase):
         self.assert_invalid({"lighting": {"preset": "night", "exposure_bias": 0.5,
                                           "color_shift": 0, "shadows": True}},
                             "environment.lighting.adjustments")
-        self.assert_invalid({"lighting": lighting(), "weather": {}}, "environment.weather")
+        self.assert_invalid({"lighting": lighting(), "weather": {}}, "environment.weather.type")
+        self.assert_invalid({"lighting": lighting(), "placed_lights": {}}, "environment.placed_lights")
         self.assert_invalid({}, "environment")
 
     def test_range_edges_are_accepted_and_rounded(self):
@@ -223,12 +225,12 @@ class ScenePresentationTestCase(unittest.TestCase):
         scene_interactions = SceneInteractionService(self.store, ResourceCatalog(), self.registry)
         before = scene_interactions.runtime_projection({"mode": "matched"}, self.project_id)
         self.assertEqual({"revision": 0, "lighting": projected(self.service.get_environment()["lighting"]),
-                          "placed_light_limits": LIMITS},
+                          "placed_light_limits": LIMITS, "weather": CLEAR},
                          before["environment"])
         self.service.save_environment({"lighting": lighting()}, 0)
         after = scene_interactions.runtime_projection({"mode": "matched"}, self.project_id)
-        self.assertEqual({"revision": 1, "lighting": projected(lighting()), "placed_light_limits": LIMITS},
-                         after["environment"])
+        self.assertEqual({"revision": 1, "lighting": projected(lighting()), "placed_light_limits": LIMITS,
+                          "weather": CLEAR}, after["environment"])
         self.assertEqual(before["runtime_token"], after["runtime_token"])
         self.assertEqual(before["revision"], after["revision"])
 
@@ -298,6 +300,107 @@ class ScenePresentationTestCase(unittest.TestCase):
         self.assertIn("environment.lighting_preset", paths)
         self.assertIn("environment.temporary", paths)
 
+    # ---- NEW-17 weather -----------------------------------------------
+
+    def test_existing_dataset_reads_clear_weather_without_writing(self):
+        result = self.service.get_environment()
+        self.assertEqual(CLEAR, result["weather"])
+        self.assertEqual(["clear", "overcast", "fog", "rain", "snow"],
+                         [item["id"] for item in result["options"]["weather_types"]])
+        self.assertEqual(["light", "medium", "heavy"],
+                         [item["id"] for item in result["options"]["weather_intensities"]])
+        self.assertEqual({"state": "unknown", "reporting_count": 0, "available_count": 0},
+                         result["runtime"]["weather"])
+        self.assertNotIn("environment", self.store.get_active_copy()["scene_interactions"])
+
+    def test_weather_and_lighting_save_separately(self):
+        self.service.save_environment({"lighting": lighting()}, 0)
+        saved = self.service.save_environment({"weather": {"type": "rain", "intensity": "heavy"}}, 1)
+        self.assertEqual(2, saved["revision"])
+        self.assertEqual(lighting(), saved["lighting"], "a weather-only save keeps the lighting")
+        self.assertEqual({"type": "rain", "intensity": "heavy"}, saved["weather"])
+        both = self.service.save_environment(
+            {"lighting": lighting(preset="day"), "weather": {"type": "snow", "intensity": "light"}}, 2)
+        self.assertEqual("day", both["lighting"]["preset"])
+        self.assertEqual({"type": "snow", "intensity": "light"}, both["weather"])
+        stored = self.store.get_active_copy()["scene_interactions"]["environment"]
+        self.assertEqual({"revision": 3, "lighting": lighting(preset="day"),
+                          "weather": {"type": "snow", "intensity": "light"}}, stored)
+
+    def test_weather_validation(self):
+        self.assert_invalid({"weather": {"type": "storm", "intensity": "heavy"}}, "environment.weather.type")
+        self.assert_invalid({"weather": {"type": "rain", "intensity": "extreme"}}, "environment.weather.intensity")
+        self.assert_invalid({"weather": {"type": "rain", "intensity": 3}}, "environment.weather.intensity")
+        self.assert_invalid({"weather": {"type": True, "intensity": "light"}}, "environment.weather.type")
+        self.assert_invalid({"weather": {"type": "rain"}}, "environment.weather.intensity")
+        self.assert_invalid({"weather": {"type": "rain", "intensity": "light", "wind": 1}},
+                            "environment.weather.wind")
+        self.assert_invalid({"weather": "rain"}, "environment.weather")
+        # Errors from both sections come back together.
+        with self.assertRaises(EnvironmentValidationError) as caught:
+            validate_environment_update({"lighting": lighting(exposure_bias=9),
+                                         "weather": {"type": "storm", "intensity": "light"}})
+        paths = [item["path"] for item in caught.exception.errors]
+        self.assertIn(f"{NIGHT}.exposure_bias", paths)
+        self.assertIn("environment.weather.type", paths)
+
+    def test_unknown_stored_weather_reads_as_clear(self):
+        def corrupt(working):
+            working.setdefault("scene_interactions", {})["environment"] = {
+                "revision": 4, "weather": {"type": "hail", "intensity": "huge"}}
+        self.store.transact_expected_active(self.project_id, corrupt)
+        result = self.service.get_environment()
+        self.assertEqual(4, result["revision"])
+        self.assertEqual(CLEAR, result["weather"])
+
+    def test_weather_change_does_not_move_runtime_token(self):
+        scene_interactions = SceneInteractionService(self.store, ResourceCatalog(), self.registry)
+        before = scene_interactions.runtime_projection({"mode": "matched"}, self.project_id)
+        self.service.save_environment({"weather": {"type": "fog", "intensity": "medium"}}, 0)
+        after = scene_interactions.runtime_projection({"mode": "matched"}, self.project_id)
+        self.assertEqual({"type": "fog", "intensity": "medium"}, after["environment"]["weather"])
+        self.assertEqual(before["environment"]["lighting"], after["environment"]["lighting"])
+        self.assertEqual(before["runtime_token"], after["runtime_token"])
+
+    def test_weather_availability_summary(self):
+        client = self.http_client()
+
+        def beat(run_id, **environment):
+            response = client.post("/api/v2/scene-interactions/runtime", json=heartbeat({
+                "lighting_preset": "level_default", "temporary": False, **environment,
+            }), headers={**UE_HEADERS, "X-OntoTwin-UE-Run-Id": run_id})
+            self.assertEqual(200, response.status_code, response.get_json())
+            return client.get("/api/v2/scene-interactions/environment").get_json()["runtime"]
+
+        # A NEW-15 plugin says nothing about weather: unknown, never gray.
+        summary = beat("run-a")
+        self.assertEqual("unknown", summary["weather"]["state"])
+        self.assertIsNone(summary["clients"][0]["weather_available"])
+        # This project has no weather plugin: gray.
+        summary = beat("run-a", weather_available=False, weather_type="clear", weather_intensity="medium")
+        self.assertEqual({"state": "none", "reporting_count": 1, "available_count": 0}, summary["weather"])
+        # A second UE with the plugin, temporarily switched to heavy snow.
+        summary = beat("run-b", weather_available=True, weather_type="snow", weather_intensity="heavy",
+                       weather_temporary=True)
+        self.assertEqual({"state": "some", "reporting_count": 2, "available_count": 1}, summary["weather"])
+        self.assertEqual(1, summary["temporary_count"])
+        second = summary["clients"][1]
+        self.assertEqual(("snow", "heavy", True), (second["weather_type"], second["weather_intensity"],
+                                                   second["weather_temporary"]))
+        summary = beat("run-a", weather_available=True, weather_type="clear", weather_intensity="medium")
+        self.assertEqual("all", summary["weather"]["state"])
+
+    def test_heartbeat_rejects_malformed_weather(self):
+        client = self.http_client()
+        response = client.post("/api/v2/scene-interactions/runtime", json=heartbeat({
+            "weather_available": "yes", "weather_type": "storm", "weather_intensity": 2,
+            "weather_temporary": 1,
+        }), headers={**UE_HEADERS, "X-OntoTwin-UE-Run-Id": "run-a"})
+        self.assertEqual(422, response.status_code)
+        paths = {item["path"] for item in response.get_json()["fields"]}
+        self.assertEqual({"environment.weather_available", "environment.weather_type",
+                          "environment.weather_intensity", "environment.weather_temporary"}, paths)
+
     # ---- HTTP ----------------------------------------------------------
 
     def test_http_save_conflict_and_validation(self):
@@ -324,7 +427,8 @@ class ScenePresentationTestCase(unittest.TestCase):
         self.assertEqual(422, missing_revision.status_code)
         runtime = client.get("/api/v2/scene-interactions/runtime", headers=UE_HEADERS)
         self.assertEqual(200, runtime.status_code)
-        self.assertEqual({"revision": 1, "lighting": projected(lighting()), "placed_light_limits": LIMITS},
+        self.assertEqual({"revision": 1, "lighting": projected(lighting()), "placed_light_limits": LIMITS,
+                          "weather": CLEAR},
                          runtime.get_json()["environment"])
 
 

@@ -8,6 +8,7 @@
 #include "Components/SkyLightComponent.h"
 #include "Engine/PostProcessVolume.h"
 #include "Engine/World.h"
+#include "Features/IModularFeatures.h"
 #include "EngineUtils.h"
 #include "HAL/IConsoleManager.h"
 #include "Materials/MaterialInstanceDynamic.h"
@@ -46,6 +47,19 @@ FColor ToSRGB(const FLinearColor& Linear)
 FLinearColor FromSRGB(const FColor& Color)
 {
     return FLinearColor::FromSRGBColor(Color);
+}
+
+bool SameModifier(const FOntoTwinWeatherLightingModifier& A, const FOntoTwinWeatherLightingModifier& B)
+{
+    return FMath::IsNearlyEqual(A.SunIntensityScale, B.SunIntensityScale)
+        && FMath::IsNearlyEqual(A.SkyLightIntensityScale, B.SkyLightIntensityScale)
+        && FMath::IsNearlyEqual(A.FogDensityAdd, B.FogDensityAdd);
+}
+
+// Clear weather has no strength, so the intensity does not tell two clear skies apart.
+bool SameWeather(const FOntoTwinWeatherSettings& A, const FOntoTwinWeatherSettings& B)
+{
+    return A.Type == B.Type && (A.Type == EOntoTwinWeatherType::Clear || A.Intensity == B.Intensity);
 }
 }
 
@@ -101,11 +115,105 @@ bool UOntoTwinEnvironmentComponent::ParsePresetId(const FString& Id, EOntoTwinLi
     return false;
 }
 
+const TArray<EOntoTwinWeatherType>& UOntoTwinEnvironmentComponent::AllWeatherTypes()
+{
+    static const TArray<EOntoTwinWeatherType> Types = {
+        EOntoTwinWeatherType::Clear, EOntoTwinWeatherType::Overcast, EOntoTwinWeatherType::Fog,
+        EOntoTwinWeatherType::Rain, EOntoTwinWeatherType::Snow,
+    };
+    return Types;
+}
+
+const TArray<EOntoTwinWeatherIntensity>& UOntoTwinEnvironmentComponent::AllWeatherIntensities()
+{
+    static const TArray<EOntoTwinWeatherIntensity> Intensities = {
+        EOntoTwinWeatherIntensity::Light, EOntoTwinWeatherIntensity::Medium, EOntoTwinWeatherIntensity::Heavy,
+    };
+    return Intensities;
+}
+
+FString UOntoTwinEnvironmentComponent::WeatherTypeId(const EOntoTwinWeatherType Type)
+{
+    switch (Type)
+    {
+    case EOntoTwinWeatherType::Overcast: return TEXT("overcast");
+    case EOntoTwinWeatherType::Fog: return TEXT("fog");
+    case EOntoTwinWeatherType::Rain: return TEXT("rain");
+    case EOntoTwinWeatherType::Snow: return TEXT("snow");
+    default: return TEXT("clear");
+    }
+}
+
+FString UOntoTwinEnvironmentComponent::WeatherTypeLabel(const EOntoTwinWeatherType Type)
+{
+    switch (Type)
+    {
+    case EOntoTwinWeatherType::Overcast: return TEXT("阴");
+    case EOntoTwinWeatherType::Fog: return TEXT("雾");
+    case EOntoTwinWeatherType::Rain: return TEXT("雨");
+    case EOntoTwinWeatherType::Snow: return TEXT("雪");
+    default: return TEXT("晴");
+    }
+}
+
+FString UOntoTwinEnvironmentComponent::WeatherIntensityId(const EOntoTwinWeatherIntensity Intensity)
+{
+    switch (Intensity)
+    {
+    case EOntoTwinWeatherIntensity::Light: return TEXT("light");
+    case EOntoTwinWeatherIntensity::Heavy: return TEXT("heavy");
+    default: return TEXT("medium");
+    }
+}
+
+FString UOntoTwinEnvironmentComponent::WeatherIntensityLabel(const EOntoTwinWeatherIntensity Intensity)
+{
+    switch (Intensity)
+    {
+    case EOntoTwinWeatherIntensity::Light: return TEXT("小");
+    case EOntoTwinWeatherIntensity::Heavy: return TEXT("大");
+    default: return TEXT("中");
+    }
+}
+
+bool UOntoTwinEnvironmentComponent::ParseWeatherTypeId(const FString& Id, EOntoTwinWeatherType& OutType)
+{
+    for (const EOntoTwinWeatherType Type : AllWeatherTypes())
+    {
+        if (WeatherTypeId(Type) == Id)
+        {
+            OutType = Type;
+            return true;
+        }
+    }
+    return false;
+}
+
+bool UOntoTwinEnvironmentComponent::ParseWeatherIntensityId(const FString& Id, EOntoTwinWeatherIntensity& OutIntensity)
+{
+    for (const EOntoTwinWeatherIntensity Intensity : AllWeatherIntensities())
+    {
+        if (WeatherIntensityId(Intensity) == Id)
+        {
+            OutIntensity = Intensity;
+            return true;
+        }
+    }
+    return false;
+}
+
+FString UOntoTwinEnvironmentComponent::WeatherLabel(const FOntoTwinWeatherSettings& Settings)
+{
+    if (Settings.Type == EOntoTwinWeatherType::Clear) return WeatherTypeLabel(Settings.Type);
+    return WeatherTypeLabel(Settings.Type) + TEXT(" · ") + WeatherIntensityLabel(Settings.Intensity);
+}
+
 void UOntoTwinEnvironmentComponent::BeginPlay()
 {
     Super::BeginPlay();
     InitializeEnvironment();
     Recompose(TEXT("begin_play"));
+    RefreshWeather(TEXT("begin_play"));
 }
 
 void UOntoTwinEnvironmentComponent::InitializeEnvironment()
@@ -113,16 +221,35 @@ void UOntoTwinEnvironmentComponent::InitializeEnvironment()
     Presets = UOntoTwinEnvironmentPresetAsset::LoadOrDefault();
     EnsurePostProcessComponent();
     CaptureLevelSnapshot();
+    // A weather adapter plugin may register after this level started (NEW-17).
+    IModularFeatures& Features = IModularFeatures::Get();
+    if (!WeatherProviderRegisteredHandle.IsValid())
+    {
+        WeatherProviderRegisteredHandle = Features.OnModularFeatureRegistered().AddUObject(
+            this, &UOntoTwinEnvironmentComponent::OnWeatherProviderRegistered);
+    }
+    if (!WeatherProviderUnregisteredHandle.IsValid())
+    {
+        WeatherProviderUnregisteredHandle = Features.OnModularFeatureUnregistered().AddUObject(
+            this, &UOntoTwinEnvironmentComponent::OnWeatherProviderUnregistered);
+    }
 }
 
 void UOntoTwinEnvironmentComponent::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
+    IModularFeatures& Features = IModularFeatures::Get();
+    Features.OnModularFeatureRegistered().Remove(WeatherProviderRegisteredHandle);
+    Features.OnModularFeatureUnregistered().Remove(WeatherProviderUnregisteredHandle);
+    WeatherProviderRegisteredHandle.Reset();
+    WeatherProviderUnregisteredHandle.Reset();
     // On level teardown the lights die with the level; only hand the level back
     // when this component goes away while the level lives on.
     if (EndPlayReason == EEndPlayReason::Destroyed || EndPlayReason == EEndPlayReason::RemovedFromWorld)
     {
         RestoreLevel();
     }
+    // The weather provider always cleans up its own objects when the level ends (PRD 4.3).
+    ClearAppliedWeather();
     if (PostProcess)
     {
         PostProcess->DestroyComponent();
@@ -323,6 +450,7 @@ void UOntoTwinEnvironmentComponent::ApplyRuntimeProjection(const TSharedPtr<FJso
     if (!Environment.IsValid()) return;  // older backend without NEW-15
     int32 Revision = INDEX_NONE;
     if (Environment->TryGetNumberField(TEXT("revision"), Revision)) WebRevision = Revision;
+    ApplyWeatherProjection(Environment);
 
     const TSharedPtr<FJsonObject>* Lighting = nullptr;
     if (!Environment->TryGetObjectField(TEXT("lighting"), Lighting) || !Lighting || !Lighting->IsValid()) return;
@@ -428,7 +556,7 @@ void UOntoTwinEnvironmentComponent::RestoreWebSettings()
 
 void UOntoTwinEnvironmentComponent::SetWeatherModifier(const FOntoTwinWeatherLightingModifier& Modifier)
 {
-    Weather = Modifier;
+    Weather = Modifier.Clamped();
     Recompose(TEXT("weather"));
 }
 
@@ -438,9 +566,185 @@ void UOntoTwinEnvironmentComponent::RestoreLevel()
     WebSettings = FOntoTwinLightingSettings();
     WebAdjustments.Reset();
     bTemporary = false;
+    WebWeather = FOntoTwinWeatherSettings();
+    bHasWebWeather = false;
+    bWeatherTemporary = false;
+    ClearAppliedWeather();
     Weather = FOntoTwinWeatherLightingModifier();
     Recompose(TEXT("restore_level"));
 }
+
+// ---- NEW-17 weather ----------------------------------------------------
+
+IOntoTwinWeatherProvider* UOntoTwinEnvironmentComponent::FindWeatherProvider() const
+{
+    const UWorld* World = GetWorld();
+    if (!World) return nullptr;
+    IModularFeatures::FScopedLockModularFeatureList Lock;
+    const TArray<IOntoTwinWeatherProvider*> Providers =
+        IModularFeatures::Get().GetModularFeatureImplementations<IOntoTwinWeatherProvider>(
+            IOntoTwinWeatherProvider::GetModularFeatureName());
+    IOntoTwinWeatherProvider* Best = nullptr;
+    for (IOntoTwinWeatherProvider* Provider : Providers)
+    {
+        if (!Provider || !Provider->IsAvailable(World)) continue;
+        if (!Best || Provider->GetWeatherProviderPriority() > Best->GetWeatherProviderPriority())
+        {
+            Best = Provider;
+        }
+    }
+    return Best;
+}
+
+bool UOntoTwinEnvironmentComponent::IsRegisteredWeatherProvider(const IOntoTwinWeatherProvider* Provider) const
+{
+    if (!Provider) return false;
+    IModularFeatures::FScopedLockModularFeatureList Lock;
+    return IModularFeatures::Get().GetModularFeatureImplementations<IOntoTwinWeatherProvider>(
+        IOntoTwinWeatherProvider::GetModularFeatureName()).Contains(Provider);
+}
+
+bool UOntoTwinEnvironmentComponent::IsWeatherAvailable() const
+{
+    return FindWeatherProvider() != nullptr;
+}
+
+FOntoTwinWeatherSettings UOntoTwinEnvironmentComponent::GetEffectiveWeather() const
+{
+    return bWeatherTemporary ? TemporaryWeather : WebWeather;
+}
+
+void UOntoTwinEnvironmentComponent::ClearAppliedWeather()
+{
+    IOntoTwinWeatherProvider* Provider = AppliedWeatherProvider;
+    AppliedWeatherProvider = nullptr;
+    AppliedWeather = FOntoTwinWeatherSettings();
+    UWorld* World = GetWorld();
+    if (Provider && World && IsRegisteredWeatherProvider(Provider))
+    {
+        Provider->Clear(World);
+        UE_LOG(LogTemp, Log, TEXT("[OT-Weather] cleared provider=%s"), *Provider->GetWeatherProviderId());
+    }
+}
+
+void UOntoTwinEnvironmentComponent::RefreshWeather(const TCHAR* Reason)
+{
+    UWorld* World = GetWorld();
+    // A component of a world that is going away never drives a provider again.
+    if (!World || World->bIsTearingDown || !IsRegistered()) return;
+    IOntoTwinWeatherProvider* Provider = FindWeatherProvider();
+    const FOntoTwinWeatherSettings Desired = GetEffectiveWeather();
+    const bool bWantWeather = Provider && Desired.Type != EOntoTwinWeatherType::Clear;
+
+    if (AppliedWeatherProvider && (!bWantWeather || AppliedWeatherProvider != Provider))
+    {
+        ClearAppliedWeather();
+    }
+    FOntoTwinWeatherLightingModifier Modifier = Weather;
+    bool bApplied = false;
+    if (!bWantWeather)
+    {
+        Modifier = FOntoTwinWeatherLightingModifier();
+    }
+    else if (AppliedWeatherProvider != Provider || !SameWeather(AppliedWeather, Desired))
+    {
+        Modifier = Provider->Apply(World, Desired.Type, Desired.Intensity).Clamped();
+        AppliedWeatherProvider = Provider;
+        AppliedWeather = Desired;
+        bApplied = true;
+    }
+
+    UE_LOG(LogTemp, Log,
+        TEXT("[OT-Weather] reason=%s available=%d provider=%s type=%s intensity=%s temporary=%d web=%s/%s applied=%d sun=%.2f sky=%.2f fog_add=%.3f"),
+        Reason, Provider ? 1 : 0, Provider ? *Provider->GetWeatherProviderId() : TEXT("none"),
+        *WeatherTypeId(Desired.Type), *WeatherIntensityId(Desired.Intensity), bWeatherTemporary ? 1 : 0,
+        *WeatherTypeId(WebWeather.Type), *WeatherIntensityId(WebWeather.Intensity), bApplied ? 1 : 0,
+        Modifier.SunIntensityScale, Modifier.SkyLightIntensityScale, Modifier.FogDensityAdd);
+
+    if (!SameModifier(Modifier, Weather))
+    {
+        Weather = Modifier;
+        Recompose(TEXT("weather"));
+    }
+}
+
+void UOntoTwinEnvironmentComponent::ApplyWeatherProjection(const TSharedPtr<FJsonObject>& Environment)
+{
+    const TSharedPtr<FJsonObject>* WeatherObject = nullptr;
+    if (!Environment->TryGetObjectField(TEXT("weather"), WeatherObject) || !WeatherObject || !WeatherObject->IsValid())
+    {
+        return;  // backend without NEW-17
+    }
+    FString TypeText;
+    FString IntensityText;
+    FOntoTwinWeatherSettings Incoming;
+    if (!(*WeatherObject)->TryGetStringField(TEXT("type"), TypeText)
+        || !ParseWeatherTypeId(TypeText, Incoming.Type)
+        || !(*WeatherObject)->TryGetStringField(TEXT("intensity"), IntensityText)
+        || !ParseWeatherIntensityId(IntensityText, Incoming.Intensity))
+    {
+        UE_LOG(LogTemp, Warning, TEXT("[OT-Weather] ignored malformed weather projection revision=%d"), WebRevision);
+        return;
+    }
+    // Compare the weather content only, like the lighting: other web edits never
+    // cancel a temporary weather.
+    if (bHasWebWeather && Incoming == WebWeather) return;
+    const bool bContentChanged = bHasWebWeather;
+    WebWeather = Incoming;
+    bHasWebWeather = true;
+    if (bContentChanged && bWeatherTemporary)
+    {
+        bWeatherTemporary = false;
+        RefreshWeather(TEXT("web_changed_temporary_cleared"));
+        return;
+    }
+    RefreshWeather(bContentChanged ? TEXT("web_changed") : TEXT("web_first"));
+}
+
+void UOntoTwinEnvironmentComponent::SetTemporaryWeather(const FOntoTwinWeatherSettings& Settings)
+{
+    if (!IsWeatherAvailable())
+    {
+        UE_LOG(LogTemp, Log, TEXT("[OT-Weather] temporary switch ignored: no weather provider for this map"));
+        return;
+    }
+    if (SameWeather(Settings, WebWeather))
+    {
+        RestoreWebWeather();
+        return;
+    }
+    if (bWeatherTemporary && SameWeather(TemporaryWeather, Settings)) return;
+    bWeatherTemporary = true;
+    TemporaryWeather = Settings;
+    RefreshWeather(TEXT("temporary"));
+}
+
+void UOntoTwinEnvironmentComponent::RestoreWebWeather()
+{
+    if (!bWeatherTemporary) return;
+    bWeatherTemporary = false;
+    RefreshWeather(TEXT("restore_web"));
+}
+
+void UOntoTwinEnvironmentComponent::OnWeatherProviderRegistered(const FName& Type, IModularFeature* Feature)
+{
+    if (Type == IOntoTwinWeatherProvider::GetModularFeatureName()) RefreshWeather(TEXT("provider_registered"));
+}
+
+void UOntoTwinEnvironmentComponent::OnWeatherProviderUnregistered(const FName& Type, IModularFeature* Feature)
+{
+    if (Type != IOntoTwinWeatherProvider::GetModularFeatureName()) return;
+    if (Feature == static_cast<IModularFeature*>(AppliedWeatherProvider))
+    {
+        // The provider is going away (module shutdown) and cleans up after itself.
+        AppliedWeatherProvider = nullptr;
+        AppliedWeather = FOntoTwinWeatherSettings();
+    }
+    // Let a lower-priority provider take over, or fall back to clear.
+    const UWorld* World = GetWorld();
+    if (World && !World->bIsTearingDown) RefreshWeather(TEXT("provider_unregistered"));
+}
+
 
 void UOntoTwinEnvironmentComponent::Recompose(const TCHAR* Reason)
 {
@@ -613,6 +917,13 @@ TSharedRef<FJsonObject> UOntoTwinEnvironmentComponent::BuildHeartbeatStatus() co
     Status->SetStringField(TEXT("web_preset"), PresetId(WebSettings.Preset));
     Status->SetBoolField(TEXT("temporary"), bTemporary);
     Status->SetBoolField(TEXT("baked_lighting"), bBakedLighting);
+    // NEW-17: what is actually shown; without a provider nothing is, so "clear".
+    const bool bWeatherAvailable = IsWeatherAvailable();
+    const FOntoTwinWeatherSettings Shown = bWeatherAvailable ? GetEffectiveWeather() : FOntoTwinWeatherSettings();
+    Status->SetBoolField(TEXT("weather_available"), bWeatherAvailable);
+    Status->SetStringField(TEXT("weather_type"), WeatherTypeId(Shown.Type));
+    Status->SetStringField(TEXT("weather_intensity"), WeatherIntensityId(Shown.Intensity));
+    Status->SetBoolField(TEXT("weather_temporary"), bWeatherTemporary);
     if (WebRevision >= 0) Status->SetNumberField(TEXT("environment_revision"), WebRevision);
     else Status->SetField(TEXT("environment_revision"), MakeShared<FJsonValueNull>());
     TArray<TSharedPtr<FJsonValue>> Missing;
@@ -651,6 +962,21 @@ FAutoConsoleCommandWithWorldAndArgs GEnvironmentPresetCommand(
         {
             if (Id == TEXT("web")) Environment->RestoreWebSettings();
             else if (UOntoTwinEnvironmentComponent::ParsePresetId(Id, Preset)) Environment->SetTemporaryPreset(Preset);
+        }
+    }));
+
+FAutoConsoleCommandWithWorldAndArgs GWeatherCommand(
+    TEXT("ot.Weather"),
+    TEXT("Temporarily switch the weather: clear | overcast | fog | rain | snow [light | medium | heavy], or web"),
+    FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
+    {
+        const FString Id = Args.IsEmpty() ? FString(TEXT("web")) : Args[0];
+        FOntoTwinWeatherSettings Settings;
+        if (Args.Num() > 1) UOntoTwinEnvironmentComponent::ParseWeatherIntensityId(Args[1], Settings.Intensity);
+        for (UOntoTwinEnvironmentComponent* Environment : EnvironmentComponentsIn(World))
+        {
+            if (Id == TEXT("web")) Environment->RestoreWebWeather();
+            else if (UOntoTwinEnvironmentComponent::ParseWeatherTypeId(Id, Settings.Type)) Environment->SetTemporaryWeather(Settings);
         }
     }));
 

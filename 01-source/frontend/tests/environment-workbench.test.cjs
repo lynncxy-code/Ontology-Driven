@@ -1,4 +1,4 @@
-// 4.7 NEW-15: 「环境」页入口、分页白名单、组件模板与运行汇总文案。
+// 4.7 NEW-15 / NEW-17: 「环境」页入口、分页白名单、组件模板、运行汇总文案与天气。
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
@@ -121,5 +121,58 @@ vm.runInContext('var axios = this.axios; var document = this.document; var setIn
     assert.equal(exposed.draft.preset, 'level_default', 'draft replaced by the new dataset');
     assert.equal(exposed.dirty.value, false);
     scope.stop();
-    console.log('PASS: environment menu entries, feature whitelist, template compiles, multi-UE summary wording, per-preset adjustments, dirty tracking, summary consistency, dataset switch on save');
+
+    // ---- NEW-17 weather ----
+    const weatherScope = runtime.Vue.effectScope();
+    let w;
+    const saves = [];
+    const weatherEnv = { ...environment, project_id: 'p1', revision: 3, weather: { type: 'rain', intensity: 'heavy' },
+        runtime: { online_count: 0, temporary_count: 0, baked_lighting: false, weather: { state: 'unknown' }, clients: [] } };
+    runtime.axios.get = async () => ({ data: weatherEnv });
+    runtime.axios.put = async (url, body) => { saves.push(body); return { data: { ...weatherEnv, revision: 4,
+        lighting: body.environment.lighting, weather: body.environment.weather } }; };
+    weatherScope.run(() => { w = component.setup({}, { emit: () => {} }); });
+    await w.load();
+    assert.equal(w.weather.type, 'rain');
+    assert.equal(w.weatherGray.value, false, 'no UE online: cannot tell, stays selectable');
+    assert.equal(w.strengthEnabled.value, true);
+    assert.equal(w.intensityActive('heavy'), true);
+    w.weather.type = 'clear';
+    assert.equal(w.strengthEnabled.value, false, 'clear has no strength');
+    assert.equal(w.intensityActive('heavy'), false);
+    assert.equal(w.dirtyText.value, '未保存：天气改为「晴」');
+    w.weather.type = 'snow'; w.weather.intensity = 'light';
+    assert.equal(w.dirtyText.value, '未保存：天气改为「雪 · 小」');
+    await w.save();
+    assert.deepEqual(JSON.parse(JSON.stringify(saves[0].environment.weather)), { type: 'snow', intensity: 'light' });
+    assert.ok(saves[0].environment.lighting, 'lighting saved together');
+    assert.equal(w.dirty.value, false);
+    // 恢复关卡原样 = lighting neutral + clear weather.
+    w.resetDraft();
+    assert.equal(w.weather.type, 'clear');
+    assert.equal(w.isDefault.value, true);
+    // Every online UE says "no weather plugin": gray.
+    w.state.runtime = { online_count: 1, temporary_count: 0, baked_lighting: false,
+        weather: { state: 'none', reporting_count: 1, available_count: 0 },
+        clients: [{ run_id: 'a', reports_environment: true, lighting_preset: 'level_default', temporary: false,
+            environment_revision: 4, missing_targets: [], weather_available: false, weather_type: 'clear', weather_intensity: 'medium' }] };
+    assert.equal(w.weatherGray.value, true);
+    assert.equal(w.strengthEnabled.value, false);
+    assert.equal(w.clientLine(w.state.runtime.clients[0]), '当前：关卡原样，与网页设定一致；未安装天气插件');
+    // Two UEs, one with the plugin and temporarily on heavy snow.
+    w.state.runtime = { online_count: 2, temporary_count: 1, baked_lighting: false,
+        weather: { state: 'some', reporting_count: 2, available_count: 1 },
+        clients: [
+            { run_id: 'a', reports_environment: true, lighting_preset: 'level_default', temporary: false,
+                environment_revision: 4, missing_targets: [], weather_available: false },
+            { run_id: 'b', reports_environment: true, lighting_preset: 'level_default', temporary: false,
+                environment_revision: 4, missing_targets: [], weather_available: true, weather_type: 'snow',
+                weather_intensity: 'heavy', weather_temporary: true },
+        ] };
+    assert.equal(w.weatherGray.value, false);
+    assert.equal(w.weatherPartial.value, '1 台 UE 未安装天气插件');
+    assert.equal(w.summaryText.value, '2 台 UE 在线，其中 1 台临时切到了雪 · 大。');
+    assert.equal(w.clientLine(w.state.runtime.clients[1]), '当前：关卡原样，与网页设定一致；天气临时：雪 · 大');
+    weatherScope.stop();
+    console.log('PASS: environment menu entries, feature whitelist, template compiles, multi-UE summary wording, per-preset adjustments, dirty tracking, summary consistency, dataset switch on save, weather selection/strength/gray/summary');
 })().catch(error => { console.error(error); process.exit(1); });

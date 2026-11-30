@@ -1,7 +1,7 @@
 (function registerSceneEnvironmentWorkbench(global) {
   "use strict";
 
-  // 4.7 NEW-15 环境 · 全局灯光。网页只存“要求的值”；UE 每 2 秒回报实际生效情况。
+  // 4.7 NEW-15 环境 · 全局灯光，NEW-17 天气。网页只存“要求的值”；UE 每 2 秒回报实际生效情况。
   const { reactive, ref, computed, nextTick, onMounted, onBeforeUnmount, watch } = Vue;
   const clone = value => JSON.parse(JSON.stringify(value));
   // 每个灯光方案各记一套参数（产品 2026-11-29 决定）：切换方案时滑块显示该方案自己的数值。
@@ -28,6 +28,24 @@
     dusk: "低角度的暖色夕照",
     night: "太阳落下，天空和环境整体变暗",
     showcase: "均匀明亮、阴影柔和，适合展示设备",
+  };
+  // NEW-17 天气：晴、阴、雾、雨、雪，各分小、中、大三档；晴没有强度。
+  const WEATHER_TYPES = [["clear", "晴"], ["overcast", "阴"], ["fog", "雾"], ["rain", "雨"], ["snow", "雪"]];
+  const WEATHER_INTENSITIES = [["light", "小"], ["medium", "中"], ["heavy", "大"]];
+  const DEFAULT_WEATHER = () => ({ type: "clear", intensity: "medium" });
+  function normalizeWeather(value) {
+    const result = DEFAULT_WEATHER();
+    if (value && WEATHER_TYPES.some(([id]) => id === value.type)) result.type = value.type;
+    if (value && WEATHER_INTENSITIES.some(([id]) => id === value.intensity)) result.intensity = value.intensity;
+    return result;
+  }
+  const sameWeather = (a, b) => a.type === b.type && a.intensity === b.intensity;
+  const WEATHER_HINTS = {
+    clear: "关卡原样，不加天气效果",
+    overcast: "云层变厚，阳光变暗",
+    fog: "远处被雾遮住",
+    rain: "雨跟着镜头下，室内不下；阳光变暗",
+    snow: "雪跟着镜头下，室内不下；阳光变暗",
   };
   const TARGET_LABELS = { sun: "主太阳", sky_light: "天光", sky_atmosphere: "大气", fog: "雾", sky_sphere: "天空球" };
   const STATUS_POLL_MS = 3000;
@@ -126,21 +144,50 @@
 
           <placed-lights-panel :revision="state.revision" @toast="(message, type) => emit('toast', message, type)"
             @limits-saved="data => applyResponse(data, { keepDraft: true })"></placed-lights-panel>
+
+          <section class="env-card env-card-next" :class="{'env-card-off': weatherGray}">
+            <div class="env-card-head">
+              <h2 class="env-card-title">天气
+                <span class="env-tip" tabindex="0" data-env-tip="雨雪跟着镜头下，室内不下；阴、雨、雪会压暗阳光。UE 的 Tab 面板里也能临时切换天气，但不会保存。">?</span>
+              </h2>
+              <span v-if="weatherPartial" class="env-muted">{{ weatherPartial }}</span>
+            </div>
+            <p v-if="weatherGray" class="env-reason">本工程未安装天气插件</p>
+            <div class="env-presets env-weather" role="radiogroup" aria-label="天气">
+              <button v-for="item in weatherTypes" :key="item.id" type="button" role="radio"
+                class="env-preset" :class="{active:weather.type===item.id}" :aria-checked="weather.type===item.id"
+                :disabled="weatherGray" :data-env-tip="weatherGray ? '' : weatherHint(item.id)" @click="weather.type=item.id">
+                <span class="env-preset-name">{{ item.label }}</span>
+                <span v-if="state.savedWeather.type===item.id" class="env-tag env-tag-live">生效中</span>
+              </button>
+            </div>
+            <div class="env-strength">
+              <span class="env-strength-label">强度</span>
+              <div class="env-segment" role="radiogroup" aria-label="天气强度">
+                <button v-for="item in weatherIntensities" :key="item.id" type="button" role="radio"
+                  :class="{active:intensityActive(item.id)}" :aria-checked="intensityActive(item.id)"
+                  :disabled="!strengthEnabled" @click="weather.intensity=item.id">{{ item.label }}</button>
+              </div>
+            </div>
+          </section>
+
         </div>
       </div>`,
     setup(_, { emit }) {
       const state = reactive({
         loading: true, saving: false, loadError: "", revision: 0, projectId: "",
         saved: DEFAULT_LIGHTING(),
+        savedWeather: DEFAULT_WEATHER(),
         options: { presets: [], exposure_bias: [-2, 2], color_shift: [-1, 1] },
-        runtime: { online_count: 0, temporary_count: 0, baked_lighting: false, clients: [] },
+        runtime: { online_count: 0, temporary_count: 0, baked_lighting: false, weather: { state: "unknown" }, clients: [] },
       });
       const draft = reactive(DEFAULT_LIGHTING());
+      const weather = reactive(DEFAULT_WEATHER());
       let timer = null;
 
       const same = (a, b) => a.preset === b.preset
         && PRESET_IDS.every(id => sameAdjustment(a.adjustments[id], b.adjustments[id]));
-      const dirty = computed(() => !state.loading && !same(draft, state.saved));
+      const dirty = computed(() => !state.loading && (!same(draft, state.saved) || !sameWeather(weather, state.savedWeather)));
       const ueOpen = ref(false);
       // 悬停提示用一个固定定位的浮层，按窗口边缘自动挪位，不会被页面滚动区裁掉。
       const tip = reactive({ text: "", x: 0, y: 0 });
@@ -189,12 +236,34 @@
         if (draft.preset !== state.saved.preset) parts.push(`方案改为「${presetLabel(draft.preset)}」`);
         const tuned = PRESET_IDS.filter(presetUnsaved).map(id => `「${presetLabel(id)}」`);
         if (tuned.length) parts.push(`${tuned.join("")}的参数`);
+        if (!sameWeather(weather, state.savedWeather)) parts.push(`天气改为「${weatherLabel(weather)}」`);
         return `未保存：${parts.join("，")}`;
       });
-      const isDefault = computed(() => same(draft, DEFAULT_LIGHTING()));
+      const isDefault = computed(() => same(draft, DEFAULT_LIGHTING()) && weather.type === "clear");
+      // 天气选项来自后台；旧后台没有时用本地默认，避免页面空白。
+      const weatherTypes = computed(() => state.options.weather_types || WEATHER_TYPES.map(([id, label]) => ({ id, label })));
+      const weatherIntensities = computed(() => state.options.weather_intensities
+        || WEATHER_INTENSITIES.map(([id, label]) => ({ id, label })));
+      const weatherHint = id => WEATHER_HINTS[id] || "";
+      // 晴没有强度：强度按钮不可选，也不显示选中。
+      const strengthEnabled = computed(() => !weatherGray.value && weather.type !== "clear");
+      const intensityActive = id => weather.type !== "clear" && weather.intensity === id;
+      // 在线的 UE 都回报“没装天气插件”时才置灰；没有 UE 在线时无法确认，照常可选。
+      const weatherGray = computed(() => state.runtime.weather?.state === "none");
+      const weatherPartial = computed(() => {
+        const info = state.runtime.weather || {};
+        if (info.state !== "some") return "";
+        return `${info.reporting_count - info.available_count} 台 UE 未安装天气插件`;
+      });
       watch(dirty, value => emit("dirty-change", value));
 
       const presetLabel = id => (state.options.presets.find(item => item.id === id) || {}).label || id || "未知";
+      function weatherLabel(value) {
+        const type = (WEATHER_TYPES.find(([id]) => id === value?.type) || [])[1] || "未知";
+        if (!value || value.type === "clear") return type;
+        const intensity = (WEATHER_INTENSITIES.find(([id]) => id === value.intensity) || [])[1] || "";
+        return intensity ? `${type} · ${intensity}` : type;
+      }
       const presetHint = id => PRESET_HINTS[id] || "";
       const targetLabel = id => TARGET_LABELS[id] || id;
       const signed = value => (Number(value) > 0 ? "+" : "") + Number(value).toFixed(1);
@@ -206,7 +275,7 @@
       // 逐台归类，汇总和明细用同一套判断，不会互相矛盾。
       const clientKind = item => {
         if (!item.reports_environment) return "legacy";
-        if (item.temporary) return "temporary";
+        if (item.temporary || item.weather_temporary) return "temporary";
         if (item.environment_revision != null && item.environment_revision < state.revision) return "pending";
         return "ok";
       };
@@ -221,34 +290,48 @@
         const g = runtimeGroups.value;
         const parts = [];
         if (g.temporary.length) {
-          const presets = [...new Set(g.temporary.map(item => presetLabel(item.lighting_preset)))].join("、");
-          parts.push(`${g.temporary.length} 台临时切到了${presets}`);
+          const labels = [...new Set(g.temporary.flatMap(item => [
+            item.temporary ? presetLabel(item.lighting_preset) : "",
+            item.weather_temporary ? weatherLabel({ type: item.weather_type, intensity: item.weather_intensity }) : "",
+          ]).filter(Boolean))].join("、");
+          parts.push(`${g.temporary.length} 台临时切到了${labels}`);
         }
         if (g.pending.length) parts.push(`${g.pending.length} 台正在应用最新设定`);
         if (g.legacy.length) parts.push(`${g.legacy.length} 台插件较旧，没有回报灯光`);
         if (!parts.length) return `${runtime.online_count} 台 UE 在线，都在使用网页设定。`;
         return `${runtime.online_count} 台 UE 在线，其中 ${parts.join("，")}。`;
       });
-      function clientLine(item) {
-        if (!item.reports_environment) return "这台 UE 的插件版本较旧，没有回报灯光状态";
+      function lightingLine(item) {
         const current = `当前：${presetLabel(item.lighting_preset)}`;
         if (item.temporary) return `${current}（临时切换，网页设定为：${presetLabel(item.web_preset || state.saved.preset)}）`;
         if (item.environment_revision != null && item.environment_revision < state.revision) return `${current}，正在应用最新设定`;
         return `${current}，与网页设定一致`;
+      }
+      function clientLine(item) {
+        if (!item.reports_environment) return "这台 UE 的插件版本较旧，没有回报灯光状态";
+        const line = lightingLine(item);
+        if (item.weather_available == null) return line;  // 插件早于天气功能
+        if (!item.weather_available) return `${line}；未安装天气插件`;
+        const current = weatherLabel({ type: item.weather_type, intensity: item.weather_intensity });
+        return item.weather_temporary ? `${line}；天气临时：${current}` : `${line}；天气：${current}`;
       }
       function clientDot(item) {
         if (!item.reports_environment) return "dot-muted";
         if (item.temporary || item.baked_lighting) return "dot-warn";
         return "dot-ok";
       }
-      function assignDraft(value) { Object.assign(draft, normalizeLighting(value)); }
+      function assignDraft(value, weatherValue) {
+        Object.assign(draft, normalizeLighting(value));
+        Object.assign(weather, normalizeWeather(weatherValue));
+      }
       function applyResponse(data, { keepDraft } = {}) {
         state.revision = Number(data.revision || 0);
         state.projectId = data.project_id || state.projectId;
         state.saved = normalizeLighting(data.lighting);
+        state.savedWeather = normalizeWeather(data.weather);
         if (data.options) state.options = data.options;
         if (data.runtime) state.runtime = data.runtime;
-        if (!keepDraft) assignDraft(state.saved);
+        if (!keepDraft) assignDraft(state.saved, state.savedWeather);
       }
 
       async function load() {
@@ -271,9 +354,10 @@
       function projectSwitched(data) {
         const hadDraft = dirty.value;
         applyResponse(data);
-        emit("toast", hadDraft ? "打开的数据集已切换，已读取新数据集的灯光设定，之前未保存的修改没有保存" : "打开的数据集已切换，已读取新数据集的灯光设定", hadDraft ? "err" : "ok");
+        emit("toast", hadDraft ? "打开的数据集已切换，已读取新数据集的环境设定，之前未保存的修改没有保存" : "打开的数据集已切换，已读取新数据集的环境设定", hadDraft ? "err" : "ok");
       }
-      function resetDraft() { assignDraft(DEFAULT_LIGHTING()); }
+      // 恢复关卡原样 = 灯光全部归零 + 晴（强度保留，下次选天气时沿用）。
+      function resetDraft() { assignDraft(DEFAULT_LIGHTING(), { ...clone(weather), type: "clear" }); }
       function resetCurrent() { Object.assign(draft.adjustments[draft.preset], NEUTRAL()); }
       async function save() {
         state.saving = true;
@@ -281,10 +365,10 @@
           const res = await axios.put("/api/v2/scene-interactions/environment", {
             expected_revision: state.revision,
             expected_project_id: state.projectId || undefined,
-            environment: { lighting: clone(draft) },
+            environment: { lighting: clone(draft), weather: clone(weather) },
           });
           applyResponse(res.data);
-          emit("toast", "灯光设定已保存，UE 约 1 秒内生效", "ok");
+          emit("toast", "环境设定已保存，UE 约 1 秒内生效", "ok");
           pollStatus();
         } catch (error) {
           const data = error.response?.data || {};
@@ -298,11 +382,11 @@
                 return;
               }
               applyResponse(latest, { keepDraft: true });
-              emit("toast", `灯光设定刚被别人修改过（已刷新到版本 ${state.revision}），确认无误后请再点一次保存`, "err");
+              emit("toast", `环境设定刚被别人修改过（已刷新到版本 ${state.revision}），确认无误后请再点一次保存`, "err");
             } catch (_) { emit("toast", "保存冲突，且无法读取最新设定，请刷新页面", "err"); }
           } else {
             const fields = (data.fields || []).map(item => item.message).join("；");
-            emit("toast", fields || data.message || "灯光设定保存失败", "err");
+            emit("toast", fields || data.message || "环境设定保存失败", "err");
           }
         } finally { state.saving = false; }
       }
@@ -312,7 +396,9 @@
       onMounted(async () => { document.addEventListener?.("click", closeUe); await load(); timer = setInterval(pollStatus, STATUS_POLL_MS); });
       onBeforeUnmount(() => { document.removeEventListener?.("click", closeUe); if (timer) clearInterval(timer); });
 
-      return { emit, applyResponse, state, draft, current, dirty, ueOpen, ueReady, tip, tipEl, showTip, hideTip, ueChipText, ueDot, dirtyText, isDefault, colorLabel, summaryText, presetHint, presetLabel,
+      return { emit, applyResponse, state, draft, weather, weatherTypes, weatherIntensities, weatherHint, weatherGray, weatherPartial, weatherLabel,
+        strengthEnabled, intensityActive,
+        current, dirty, ueOpen, ueReady, tip, tipEl, showTip, hideTip, ueChipText, ueDot, dirtyText, isDefault, colorLabel, summaryText, presetHint, presetLabel,
         presetUnsaved, presetTuned, targetLabel, signed, clientLine, clientDot, load, save, resetDraft, resetCurrent };
     },
   };

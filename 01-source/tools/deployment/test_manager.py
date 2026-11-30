@@ -1,5 +1,7 @@
 """Safety regressions. No Docker, real databases or installed projects are touched."""
 import json
+import os
+import stat
 import tempfile
 import shutil
 import unittest
@@ -9,7 +11,7 @@ import zipfile
 
 from manager import (
     Manager, UpdateError, digest, disk_path, ensure_webui_unlicensed_config,
-    read_json, safe_name, verify_directory, write_json,
+    read_json, restore_webui_config, safe_name, verify_directory, write_json,
 )
 
 
@@ -35,6 +37,8 @@ class PackageTests(unittest.TestCase):
         # Only delete this test's own generated temporary directory (extended paths).
         target = self.root.resolve()
         assert target.parent == Path(tempfile.gettempdir()).resolve() and target.name.startswith('tmp')
+        for locked in getattr(self, 'read_only_files', []):
+            os.chmod(locked, stat.S_IWRITE | stat.S_IREAD)
         shutil.rmtree(disk_path(target))
         self.temp.cleanup()
 
@@ -216,6 +220,84 @@ class PackageTests(unittest.TestCase):
             game_ini.read_text('utf-8'),
             '[/Script/WebUI.WebInterfaceSettings]\nbForceDisableAcceleratedPaint=True\nbCopySubresourceRegion=False\n',
         )
+
+    def _read_only_ini(self, folder):
+        project = self.root / folder / 'MyApp.uproject'
+        game_ini = project.parent / 'Config/DefaultGame.ini'
+        game_ini.parent.mkdir(parents=True)
+        game_ini.write_text('[X]\nA=1\n', encoding='utf-8')
+        os.chmod(game_ini, stat.S_IREAD)
+        self.read_only_files = [*getattr(self, 'read_only_files', []), game_ini]
+        return project, game_ini
+
+    def test_webui_config_skips_read_only_ini_without_failing_or_leaving_temp_files(self):
+        project, game_ini = self._read_only_ini('Locked')
+        messages = []
+        self.assertFalse(ensure_webui_unlicensed_config(project, messages.append))
+        self.assertEqual(game_ini.read_text('utf-8'), '[X]\nA=1\n')
+        self.assertEqual([p.name for p in game_ini.parent.iterdir()], ['DefaultGame.ini'])
+        self.assertIn('只读', messages[0])
+        self.assertIn('bForceDisableAcceleratedPaint=True', messages[0])
+
+    def test_add_project_succeeds_with_read_only_ini(self):
+        project, _ = self._read_only_ini('LockedAdd')
+        write_json(project, {'EngineAssociation': '5.6'})
+        for name in ('OntoTwinSync', 'OntoTwinIndustrialBehavior', 'glTFRuntime', 'WebUI'):
+            (project.parent / 'Plugins' / name).mkdir(parents=True)
+            (project.parent / 'Plugins' / name / (name + '.uplugin')).write_text('{}')
+        with patch.object(self.manager, 'assert_ready'), \
+             patch.object(self.manager, 'state', return_value={'projects': []}):
+            state = self.manager.add_project(project)
+        self.assertEqual(state['projects'], [str(project.absolute())])
+
+    def test_restore_webui_config_undoes_only_our_insertion(self):
+        project = self.root / 'UE/MyApp.uproject'
+        game_ini = project.parent / 'Config/DefaultGame.ini'
+        game_ini.parent.mkdir(parents=True)
+        backup_ini = self.root / 'backup/Config/DefaultGame.ini'
+        backup_ini.parent.mkdir(parents=True)
+        original = '[OntoTwin.Connection]\n# keep\nBackendBaseUrl="http://127.0.0.1:5501"\n'
+        backup_ini.write_text(original, encoding='utf-8')
+        game_ini.write_text(original, encoding='utf-8')
+        self.assertTrue(ensure_webui_unlicensed_config(project))
+        self.assertTrue(restore_webui_config(project, backup_ini))
+        self.assertEqual(game_ini.read_text('utf-8'), original)
+        # Someone edited the file after the update: keep their version.
+        ensure_webui_unlicensed_config(project)
+        edited = game_ini.read_text('utf-8') + '[Other]\nB=2\n'
+        game_ini.write_text(edited, encoding='utf-8')
+        messages = []
+        self.assertFalse(restore_webui_config(project, backup_ini, messages.append))
+        self.assertEqual(game_ini.read_text('utf-8'), edited)
+        self.assertIn('保留现状', messages[0])
+        # No DefaultGame.ini before the update: remove the one we created.
+        game_ini.unlink()
+        self.assertTrue(ensure_webui_unlicensed_config(project))
+        self.assertTrue(restore_webui_config(project, self.root / 'backup/missing.ini'))
+        self.assertFalse(game_ini.exists())
+
+    def test_recover_restores_backed_up_default_game_ini(self):
+        project = self.root / 'UE/MyApp.uproject'
+        game_ini = project.parent / 'Config/DefaultGame.ini'
+        game_ini.parent.mkdir(parents=True)
+        write_json(project, {'EngineAssociation': '5.6'})
+        original = '[X]\nA=1\n'
+        game_ini.write_text(original, encoding='utf-8')
+        backup = self.root / 'backup'
+        (backup / 'projects/0/Config').mkdir(parents=True)
+        write_json(backup / 'projects/0/MyApp.uproject', {'EngineAssociation': '5.6'})
+        (backup / 'projects/0/Config/DefaultGame.ini').write_text(original, encoding='utf-8')
+        ensure_webui_unlicensed_config(project)
+        self.assertNotEqual(game_ini.read_text('utf-8'), original)
+        state = {'instance_id': 'ontotwin-123456abcdef', 'port': 5428, 'release': 'old', 'projects': [str(project)]}
+        tx = {'stage': 'installing_plugins', 'old': state, 'new': {**state, 'release': 'new'},
+              'plans': [{'project': str(project), 'name': 'OntoTwinSync', 'index': 0}],
+              'backup': str(backup)}
+        write_json(self.manager.journal_file, tx)
+        with patch.object(self.manager, 'idle'), patch.object(self.manager, 'compose'), \
+             patch.object(self.manager, 'health'):
+            self.manager.recover()
+        self.assertEqual(game_ini.read_text('utf-8'), original)
 
 
 if __name__ == '__main__': unittest.main()

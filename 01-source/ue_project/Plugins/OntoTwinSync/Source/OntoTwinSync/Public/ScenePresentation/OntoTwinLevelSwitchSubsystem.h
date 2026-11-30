@@ -91,8 +91,11 @@ public:
 
     /** Called when the dropdown opens: one read-only batch lookup for all levels. */
     void RefreshStatuses();
-    /** Entry point from the dropdown: checks, confirmation dialog, transition. */
-    void RequestSwitch(const FString& MapPackage, bool bSkipConfirmation = false);
+    /**
+     * Entry point from the dropdown: switches right away (OPT-13, no plain
+     * confirmation); only unsaved / saving / missing-map cases show a dialog.
+     */
+    void RequestSwitch(const FString& MapPackage);
     bool IsBusy() const { return Phase != EPhase::Idle; }
     /** Close an open dialog as if "取消" was pressed. */
     void DismissDialog();
@@ -105,7 +108,7 @@ private:
     {
         Idle, Dialog, WaitingSave, Preparing, Capturing, FadingIn, Holding, Loading, Waiting, FadingOut
     };
-    enum class EDialog : uint8 { Confirm, Dirty, Saving, MissingMap, SaveFailed };
+    enum class EDialog : uint8 { Dirty, Saving, MissingMap, SaveFailed };
 
     bool Tick(float DeltaTime);
     void SetPhase(EPhase InPhase);
@@ -138,7 +141,7 @@ private:
 
     // ── state ─────────────────────────────────────────────────────────
     EPhase Phase = EPhase::Idle;
-    EDialog DialogKind = EDialog::Confirm;
+    EDialog DialogKind = EDialog::Dirty;
     double PhaseStart = 0.0;
     double SwitchStart = 0.0;
     FString TargetMap;

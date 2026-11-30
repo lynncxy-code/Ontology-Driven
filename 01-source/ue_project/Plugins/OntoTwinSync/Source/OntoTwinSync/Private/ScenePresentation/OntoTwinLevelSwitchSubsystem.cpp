@@ -425,7 +425,7 @@ void UOntoTwinLevelSwitchSubsystem::SetPhase(EPhase InPhase)
     PhaseStart = Now();
 }
 
-void UOntoTwinLevelSwitchSubsystem::RequestSwitch(const FString& MapPackage, bool bSkipConfirmation)
+void UOntoTwinLevelSwitchSubsystem::RequestSwitch(const FString& MapPackage)
 {
     if (Phase != EPhase::Idle && Phase != EPhase::Dialog) return;
     CloseDialog();
@@ -453,19 +453,15 @@ void UOntoTwinLevelSwitchSubsystem::RequestSwitch(const FString& MapPackage, boo
             return;
         }
     }
-    if (bSkipConfirmation) BeginSwitch();
-    else ShowDialog(EDialog::Confirm);
+    // Choosing a level in the dropdown is the confirmation (OPT-13, product 2026-11-30).
+    BeginSwitch();
 }
 
 void UOntoTwinLevelSwitchSubsystem::HandleDialogPrimary()
 {
     const EDialog Kind = DialogKind;
     CloseDialog();
-    if (Kind == EDialog::Confirm)
-    {
-        BeginSwitch();
-    }
-    else if (Kind == EDialog::Dirty)
+    if (Kind == EDialog::Dirty)
     {
         ATwinSceneManager* Manager = FindSceneManager();
         if (!Manager)
@@ -819,11 +815,6 @@ void UOntoTwinLevelSwitchSubsystem::ShowDialog(EDialog Kind)
     FString Tertiary;
     switch (Kind)
     {
-    case EDialog::Confirm:
-        Message = FString::Printf(TEXT("切换到「%s」会重新加载场景，需要几秒钟。"), *Name);
-        Primary = TEXT("切换");
-        Tertiary = TEXT("取消");
-        break;
     case EDialog::Dirty:
         Message = FString::Printf(TEXT("当前关卡还有没保存的修改。切换到「%s」之前要怎么处理？"), *Name);
         Primary = TEXT("保存后切换");
@@ -952,14 +943,13 @@ FString ResolveMapArgument(const FString& Argument)
     return Argument;
 }
 
-// ot.LevelSwitch.Go <map|name> [confirm]: switch as if chosen in the Tab panel;
-// "confirm" skips the plain confirmation dialog (dirty/saving dialogs still show).
+// ot.LevelSwitch.Go <map|name>: switch as if chosen in the Tab panel.
 FAutoConsoleCommandWithWorldAndArgs GLevelSwitchGo(
-    TEXT("ot.LevelSwitch.Go"), TEXT("Switch level like the Tab panel: ot.LevelSwitch.Go <map|name> [confirm]"),
+    TEXT("ot.LevelSwitch.Go"), TEXT("Switch level like the Tab panel: ot.LevelSwitch.Go <map|name>"),
     FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
     {
         if (UOntoTwinLevelSwitchSubsystem* Self = SubsystemFor(World); Self && Args.Num() > 0)
-            Self->RequestSwitch(ResolveMapArgument(Args[0]), Args.Contains(TEXT("confirm")));
+            Self->RequestSwitch(ResolveMapArgument(Args[0]));
     }));
 
 // ot.LevelSwitch.Tour <rounds> [quit]: A->B->C round trips with screenshots after each arrival.
@@ -994,7 +984,7 @@ FAutoConsoleCommandWithWorldAndArgs GLevelSwitchTour(
                 const FString Next = Options[(Current + 1) % Options.Num()].Level.MapPackage;
                 ++(*Done);
                 *NextAt = FPlatformTime::Seconds() + 3.0;
-                Self->RequestSwitch(Next, true);
+                Self->RequestSwitch(Next);
                 return true;
             }));
     }));

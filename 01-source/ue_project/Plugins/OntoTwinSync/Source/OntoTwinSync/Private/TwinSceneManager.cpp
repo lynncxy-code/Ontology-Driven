@@ -68,6 +68,7 @@
 #include "Materials/MaterialInterface.h"
 #include "Serialization/JsonWriter.h"
 #include "Features/IModularFeatures.h"
+#include "ScenePresentation/OntoTwinPlacedLight.h"
 #if WITH_EDITOR
 #include "Editor.h"
 #endif
@@ -3274,7 +3275,9 @@ bool ATwinSceneManager::ProcessSnapshot(const TSharedPtr<FJsonObject>& Snapshot,
     ATwinInstance** Found = InstanceRegistry.Find(InstanceId);
     if (Found && *Found && IsValid(*Found))
     {
+        const bool bWasLight = (*Found)->IsPlacedLight();
         (*Found)->ApplySnapshot(EffectiveSnapshot, bIsDelta);
+        if (!bWasLight && (*Found)->IsPlacedLight()) (*Found)->SetPlacedLightEditorVisible(bRuntimeEditMode);
         ApplyDisplaySchemeTwoHiddenVisibility();
         return true;
     }
@@ -3374,6 +3377,12 @@ ATwinInstance* ATwinSceneManager::SpawnTwinInstance(
 #endif
 
     // ── 初始化孪生实例 ───────────────────────────────────────────────────
+    FString SpawnTypeRid;
+    if (Snapshot->TryGetStringField(TEXT("objectTypeRid"), SpawnTypeRid) && SpawnTypeRid == OntoTwinPlacedLight::TypeRid)
+    {
+        Inst->PrepareAsPlacedLight();
+        Inst->SetPlacedLightEditorVisible(bRuntimeEditMode);
+    }
     Inst->InitializeTwin(
         InstanceId,
         AssetPathStr,
@@ -3532,6 +3541,7 @@ void ATwinSceneManager::EnterRuntimeEditMode()
         }
     }
     bRuntimeEditMode = true;
+    RefreshPlacedLightIcons();
     DismissModelLoadingWidget();
     if (LevelStatusBannerWidget)
     {
@@ -3613,6 +3623,7 @@ void ATwinSceneManager::FinishExitRuntimeEditMode()
     }
 
     bRuntimeEditMode = false;
+    RefreshPlacedLightIcons();
     if (bRuntimeProjectBound)
     {
         DismissLevelStatusBanner();
@@ -5452,7 +5463,8 @@ void ATwinSceneManager::RedoRuntimeEdit()
 
 void ATwinSceneManager::RemoveRuntimeSelectionFromScene()
 {
-    if (!CanRemoveRuntimeSelection()) return;
+    // Placed lights are deleted to the trash, never just hidden (NEW-16).
+    if (!CanRemoveRuntimeSelection() || RuntimeSelectionHasPlacedLight()) return;
     if (!CanStageRuntimeSelection())
     {
         RuntimeStatusMessage = FString::Printf(TEXT("会话最多保存 %d 个实例"), RuntimeEditorMaxPending);
@@ -6422,6 +6434,12 @@ bool ATwinSceneManager::CanRedoRuntimeEdit() const
 bool ATwinSceneManager::CanRemoveRuntimeSelection() const
 {
     return bRuntimeEditMode && !bRuntimeEditSaving && GetRuntimeEditSelectionCount() > 0;
+}
+
+bool ATwinSceneManager::RuntimeSelectionHasPlacedLight() const
+{
+    return RuntimeSelectedInstances.ContainsByPredicate([](const ATwinInstance* Instance)
+        { return IsValid(Instance) && Instance->IsPlacedLight(); });
 }
 
 bool ATwinSceneManager::HasRuntimeEditSelection() const

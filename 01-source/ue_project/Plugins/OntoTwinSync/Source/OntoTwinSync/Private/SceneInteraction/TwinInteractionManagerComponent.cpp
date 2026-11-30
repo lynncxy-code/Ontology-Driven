@@ -862,6 +862,8 @@ void UTwinInteractionManagerComponent::HandleRuntimeProjection(const TSharedPtr<
     {
         SceneManager->EnvironmentComponent->ApplyRuntimeProjection(GetObject(Payload, TEXT("environment")));
     }
+    // 4.7 NEW-16: placed-light limits travel in the same environment block.
+    if (SceneManager) SceneManager->ApplyPlacedLightLimits(GetObject(Payload, TEXT("environment")));
     FTwinRoamingRuntimeConfig Incoming;
     int32 Revision = 0;
     FString Token;

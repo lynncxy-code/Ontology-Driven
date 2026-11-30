@@ -21,8 +21,8 @@ LIGHTING_PRESET_IDS = tuple(item[0] for item in LIGHTING_PRESETS)
 EXPOSURE_BIAS_RANGE = (-2.0, 2.0)
 COLOR_SHIFT_RANGE = (-1.0, 1.0)
 
-# Sections NEW-16 (placed_light_limits) and NEW-17 (weather) will add later.
-ENVIRONMENT_SECTIONS = ("lighting",)
+# NEW-17 (weather) will add its section later.
+ENVIRONMENT_SECTIONS = ("lighting", "placed_light_limits")
 # Every lighting preset keeps its own adjustments (product decision 2026-11-29):
 # switching preset on the web shows that preset's values, and UE applies the
 # values of whichever preset is active, including a temporary switch.
@@ -84,7 +84,13 @@ def environment_with_defaults(raw):
     revision = raw.get("revision")
     if isinstance(revision, bool) or not isinstance(revision, int) or revision < 0:
         revision = 0
-    return {"revision": revision, "lighting": lighting}
+    from .placed_lights import limits_with_defaults
+
+    return {
+        "revision": revision,
+        "lighting": lighting,
+        "placed_light_limits": limits_with_defaults(raw.get("placed_light_limits")),
+    }
 
 
 def _number(value, path, low, high, errors):
@@ -169,7 +175,17 @@ def validate_environment_update(value):
         raise EnvironmentValidationError([
             {"path": f"environment.{key}", "message": "未知字段"} for key in unknown
         ])
-    return {"lighting": validate_lighting(value["lighting"])}
+    from .placed_lights import PlacedLightValidationError, validate_limits
+
+    result = {}
+    if "lighting" in value:
+        result["lighting"] = validate_lighting(value["lighting"])
+    if "placed_light_limits" in value:
+        try:
+            result["placed_light_limits"] = validate_limits(value["placed_light_limits"])
+        except PlacedLightValidationError as exc:
+            raise EnvironmentValidationError(exc.errors)
+    return result
 
 
 def validate_environment_status(value):

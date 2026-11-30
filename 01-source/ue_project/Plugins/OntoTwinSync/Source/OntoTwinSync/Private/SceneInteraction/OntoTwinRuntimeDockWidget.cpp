@@ -2978,3 +2978,33 @@ static FAutoConsoleCommandWithWorldAndArgs GDockLevelDemoCommand(
             }));
     }));
 #endif
+
+// ── 4.7 NEW-16: room of a newly placed light ────────────────────────────────
+
+FString UOntoTwinRuntimeDockWidget::GetCurrentLeafZoneId() const
+{
+    if (CurrentZonePath.Num() == 0) return FString();
+    const FString& Zone = CurrentZonePath.Last();
+    return ZoneParentIds.Contains(Zone) ? FString() : Zone;
+}
+
+void UOntoTwinRuntimeDockWidget::GetLeafZones(TArray<FString>& OutIds, TArray<FString>& OutPaths) const
+{
+    OutIds.Reset();
+    OutPaths.Reset();
+    for (int32 Index = 0; Index < ZoneIds.Num(); ++Index)
+    {
+        if (ZoneParentIds.Contains(ZoneIds[Index])) continue;
+        TArray<FString> Names;
+        TSet<FString> Seen;
+        int32 ZoneCursor = Index;
+        while (ZoneIds.IsValidIndex(ZoneCursor) && !Seen.Contains(ZoneIds[ZoneCursor]))
+        {
+            Seen.Add(ZoneIds[ZoneCursor]);
+            Names.Insert(ZoneNames.IsValidIndex(ZoneCursor) && !ZoneNames[ZoneCursor].IsEmpty() ? ZoneNames[ZoneCursor] : ZoneIds[ZoneCursor], 0);
+            ZoneCursor = ZoneParentIds.IsValidIndex(ZoneCursor) ? ZoneIds.IndexOfByKey(ZoneParentIds[ZoneCursor]) : INDEX_NONE;
+        }
+        OutIds.Add(ZoneIds[Index]);
+        OutPaths.Add(FString::Join(Names, TEXT(" / ")));
+    }
+}

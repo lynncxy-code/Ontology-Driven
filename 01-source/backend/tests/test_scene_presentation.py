@@ -50,6 +50,8 @@ def projected(value):
 
 
 NIGHT = "environment.lighting.adjustments.night"
+# NEW-16 default placed-light limits, carried in every environment view.
+LIMITS = {"max_lights": 64, "max_shadowed": 16}
 
 
 def heartbeat(environment=None):
@@ -220,11 +222,13 @@ class ScenePresentationTestCase(unittest.TestCase):
     def test_runtime_projection_carries_environment_outside_runtime_token(self):
         scene_interactions = SceneInteractionService(self.store, ResourceCatalog(), self.registry)
         before = scene_interactions.runtime_projection({"mode": "matched"}, self.project_id)
-        self.assertEqual({"revision": 0, "lighting": projected(self.service.get_environment()["lighting"])},
+        self.assertEqual({"revision": 0, "lighting": projected(self.service.get_environment()["lighting"]),
+                          "placed_light_limits": LIMITS},
                          before["environment"])
         self.service.save_environment({"lighting": lighting()}, 0)
         after = scene_interactions.runtime_projection({"mode": "matched"}, self.project_id)
-        self.assertEqual({"revision": 1, "lighting": projected(lighting())}, after["environment"])
+        self.assertEqual({"revision": 1, "lighting": projected(lighting()), "placed_light_limits": LIMITS},
+                         after["environment"])
         self.assertEqual(before["runtime_token"], after["runtime_token"])
         self.assertEqual(before["revision"], after["revision"])
 
@@ -320,7 +324,8 @@ class ScenePresentationTestCase(unittest.TestCase):
         self.assertEqual(422, missing_revision.status_code)
         runtime = client.get("/api/v2/scene-interactions/runtime", headers=UE_HEADERS)
         self.assertEqual(200, runtime.status_code)
-        self.assertEqual({"revision": 1, "lighting": projected(lighting())}, runtime.get_json()["environment"])
+        self.assertEqual({"revision": 1, "lighting": projected(lighting()), "placed_light_limits": LIMITS},
+                         runtime.get_json()["environment"])
 
 
 def test_app_registers_environment_routes():

@@ -28,6 +28,8 @@
 #include "HAL/PlatformProcess.h"
 #include "ImageUtils.h"
 #include "UI/OntoTwinGlassTheme.h"
+#include "ScenePresentation/OntoTwinPlacedLight.h"
+#include "Brushes/SlateRoundedBoxBrush.h"
 
 namespace
 {
@@ -74,7 +76,9 @@ void UOntoTwinRuntimeEditorPanel::BuildModelLibrary(UCanvasPanel* Root)
     auto* Project = AddButton(Tabs,TEXT("ProjectModels"),TEXT("工程模型"));
     auto* Local = AddButton(Tabs,TEXT("LocalModels"),TEXT("本地 Models"));
     auto* Art = AddButton(Tabs,TEXT("ArtModels"),TEXT("Art Studio"));
-    ModelSourceTabs = {Project, Local, Art};
+    auto* Lights = AddButton(Tabs,TEXT("LightModels"),TEXT("灯光"));
+    ModelSourceTabs = {Project, Local, Art, Lights};
+    Lights->OnClicked.AddDynamic(this,&UOntoTwinRuntimeEditorPanel::ShowLightModels);
     Project->OnClicked.AddDynamic(this,&UOntoTwinRuntimeEditorPanel::ShowProjectModels);
     Local->OnClicked.AddDynamic(this,&UOntoTwinRuntimeEditorPanel::ShowLocalModels);
     Art->OnClicked.AddDynamic(this,&UOntoTwinRuntimeEditorPanel::ShowArtStudioModels);
@@ -224,9 +228,17 @@ void UOntoTwinRuntimeEditorPanel::PopulateModelLibrary(EModelSource Source)
     LocalActions->SetVisibility(Source == EModelSource::Local ? ESlateVisibility::Visible : ESlateVisibility::Collapsed);
     const bool bArtStudio = Source == EModelSource::ArtStudio;
     ArtStudioPanel->SetVisibility(bArtStudio ? ESlateVisibility::Visible : ESlateVisibility::Collapsed);
-    LibrarySearch->SetVisibility(bArtStudio ? ESlateVisibility::Collapsed : ESlateVisibility::Visible);
+    LibrarySearch->SetVisibility(bArtStudio || Source == EModelSource::Lights ? ESlateVisibility::Collapsed : ESlateVisibility::Visible);
     LibraryGrid->SetVisibility(bArtStudio ? ESlateVisibility::Collapsed : ESlateVisibility::Visible);
-    if (Source != EModelSource::ArtStudio)
+    if (Source == EModelSource::Lights)
+        for (const FString& Key : OntoTwinPlacedLight::LibraryKeys())
+        {
+            // Built into the plugin: available in every project, with or without a model catalogue.
+            OrderedModelKeys.Add(Key);
+            ModelLabels.Add(Key, OntoTwinPlacedLight::TypeLabel(OntoTwinPlacedLight::LightTypeFromKey(Key)));
+            ModelKinds.Add(Key, TEXT("Light"));
+        }
+    else if (Source != EModelSource::ArtStudio)
         for (const auto& E : OntoTwinModelLibrary::List(Source == EModelSource::Local))
         {
             OrderedModelKeys.Add(E.Key);
@@ -243,7 +255,10 @@ void UOntoTwinRuntimeEditorPanel::RebuildLibraryGrid()
 {
     LibraryGrid->ClearChildren();
     LibraryIcons.Reset();
-    const FString Query = LibrarySearch->GetText().ToString().TrimStartAndEnd();
+    const bool bLights = ModelSource == EModelSource::Lights;
+    const FString Query = bLights ? FString() : LibrarySearch->GetText().ToString().TrimStartAndEnd();
+    FString LightLimitReason;
+    bLightLibraryFull = bLights && SceneManager && !SceneManager->CanAddPlacedLight(LightLimitReason);
     const int32 Columns = FMath::Clamp(FMath::FloorToInt((LibraryGridWidth + 8.f) / 126.f),1,3);
     const float CardWidth = FMath::FloorToFloat((LibraryGridWidth - (Columns-1)*8.f) / Columns);
     const float ImageSize = FMath::Max(48.f, CardWidth - 16.f);
@@ -255,16 +270,29 @@ void UOntoTwinRuntimeEditorPanel::RebuildLibraryGrid()
         FButtonStyle TileStyle = PlaceModelButton->GetStyle();
         TileStyle.SetNormalPadding(FMargin(8)).SetPressedPadding(FMargin(8));
         Tile->SetStyle(TileStyle);
+        if (bLights)
+        {
+            // A light has nothing to preview: a click or a drag starts placing it.
+            Tile->Select.BindWeakLambda(this,[this,Key]{
+                if (SceneManager && SceneManager->BeginModelPlacement(Key, ModelLabels.FindRef(Key))) ClearLibraryPreview();
+            });
+        }
+        else
         Tile->Select.BindWeakLambda(this,[this,Key]{SelectLibraryKey(Key);});
         Tile->Drag.BindWeakLambda(this,[this,Key]{
             if (SceneManager && SceneManager->CanPlaceRuntimeModel() && !ModelErrors.Contains(Key))
             {
-                SelectLibraryKey(Key);
+                if (!OntoTwinPlacedLight::IsLightKey(Key)) SelectLibraryKey(Key);
                 if (SceneManager->BeginModelPlacement(Key, ModelLabels.FindRef(Key), true)) ClearLibraryPreview();
             }
         });
         Tile->InitializeTile();
         Tile->SetToolTipText(FText::FromString(Name));
+        if (bLights && bLightLibraryFull)
+        {
+            Tile->SetIsEnabled(false);
+            Tile->SetToolTipText(FText::FromString(LightLimitReason));
+        }
         auto* Box = WidgetTree->ConstructWidget<USizeBox>();
         Box->SetWidthOverride(ImageSize);
         Tile->SetContent(Box);
@@ -280,7 +308,24 @@ void UOntoTwinRuntimeEditorPanel::RebuildLibraryGrid()
         ImageBox->SetContent(Icon);
         Icon->SetDesiredSizeOverride(FVector2D(ImageSize));
         const FString File = ModelImages.FindRef(Key);
-        if (!File.IsEmpty())
+        if (bLights)
+        {
+            // Built-in glyphs instead of image assets: a round bulb, a narrow beam, a flat panel.
+            const FString Type = OntoTwinPlacedLight::LightTypeFromKey(Key);
+            const FLinearColor Glow(1.f, .82f, .35f);
+            const FVector2D Glyph = Type == TEXT("rect") ? FVector2D(ImageSize * .62f, ImageSize * .2f)
+                : Type == TEXT("spot") ? FVector2D(ImageSize * .26f, ImageSize * .5f) : FVector2D(ImageSize * .42f);
+            Icon->SetBrush(FSlateRoundedBoxBrush(Glow, Type == TEXT("point") ? float(Glyph.X * .5) : 6.f, FVector2f(Glyph)));
+            ImageBox->SetContent(nullptr);
+            auto* Center = WidgetTree->ConstructWidget<UBorder>();
+            Center->SetBrushColor(FLinearColor(.12f, .12f, .13f, 1.f));
+            Center->SetHorizontalAlignment(HAlign_Center);
+            Center->SetVerticalAlignment(VAlign_Center);
+            Center->SetContent(Icon);
+            ImageBox->SetContent(Center);
+            Icon->SetDesiredSizeOverride(Glyph);
+        }
+        else if (!File.IsEmpty())
         {
             auto& Texture = LibraryTextures.FindOrAdd(Key);
             if (!Texture) Texture = FImageUtils::ImportFileAsTexture2D(File);
@@ -330,6 +375,7 @@ void UOntoTwinRuntimeEditorPanel::SearchLibrary(const FText&) { RebuildLibraryGr
 void UOntoTwinRuntimeEditorPanel::ShowProjectModels() { PopulateModelLibrary(EModelSource::Project); }
 void UOntoTwinRuntimeEditorPanel::ShowLocalModels() { PopulateModelLibrary(EModelSource::Local); }
 void UOntoTwinRuntimeEditorPanel::ShowArtStudioModels() { PopulateModelLibrary(EModelSource::ArtStudio); }
+void UOntoTwinRuntimeEditorPanel::ShowLightModels() { PopulateModelLibrary(EModelSource::Lights); }
 void UOntoTwinRuntimeEditorPanel::OpenArtStudioAdmin()
 {
     ArtStudioAdminInfo->SetVisibility(ESlateVisibility::Visible);
@@ -378,6 +424,11 @@ void UOntoTwinRuntimeEditorPanel::NativeTick(const FGeometry& Geometry, float De
     }
     const float Height = FMath::Clamp(float(Geometry.GetLocalSize().Y) - Top - 20.f, 160.f, 720.f);
     if (!FMath::IsNearlyEqual(LibraryBounds->GetHeightOverride(), Height)) LibraryBounds->SetHeightOverride(Height);
+    if (ModelSource == EModelSource::Lights && SceneManager)
+    {
+        FString Reason;
+        if (SceneManager->CanAddPlacedLight(Reason) == bLightLibraryFull) RebuildLibraryGrid();
+    }
     const bool bWritable = SceneManager && SceneManager->CanPlaceRuntimeModel();
     const bool bLevelUnbound = SceneManager
         && SceneManager->GetRuntimeEditorAccessState() == EOntoTwinRuntimeAccessState::Unbound;

@@ -34,6 +34,7 @@
 
   global.OntoTwinEnvironmentWorkbench = {
     emits: ["dirty-change", "toast"],
+    components: { PlacedLightsPanel: global.OntoTwinPlacedLightsPanel },
     template: `
       <div class="env-console" @mouseover="showTip" @mouseout="hideTip" @focusin="showTip" @focusout="hideTip">
         <div v-if="tip.text" ref="tipEl" class="env-float-tip" :style="{left: tip.x+'px', top: tip.y+'px'}" role="tooltip">{{ tip.text }}</div>
@@ -123,6 +124,8 @@
             </div>
           </section>
 
+          <placed-lights-panel :revision="state.revision" @toast="(message, type) => emit('toast', message, type)"
+            @limits-saved="data => applyResponse(data, { keepDraft: true })"></placed-lights-panel>
         </div>
       </div>`,
     setup(_, { emit }) {
@@ -309,7 +312,7 @@
       onMounted(async () => { document.addEventListener?.("click", closeUe); await load(); timer = setInterval(pollStatus, STATUS_POLL_MS); });
       onBeforeUnmount(() => { document.removeEventListener?.("click", closeUe); if (timer) clearInterval(timer); });
 
-      return { state, draft, current, dirty, ueOpen, ueReady, tip, tipEl, showTip, hideTip, ueChipText, ueDot, dirtyText, isDefault, colorLabel, summaryText, presetHint, presetLabel,
+      return { emit, applyResponse, state, draft, current, dirty, ueOpen, ueReady, tip, tipEl, showTip, hideTip, ueChipText, ueDot, dirtyText, isDefault, colorLabel, summaryText, presetHint, presetLabel,
         presetUnsaved, presetTuned, targetLabel, signed, clientLine, clientDot, load, save, resetDraft, resetCurrent };
     },
   };

@@ -41,6 +41,8 @@ from ue_project_binding import (
     request_ue_project,
 )
 from runtime_placement import SCENERY_NAME, TYPE_RID as SCENERY_RID, register_runtime_placement_routes
+from scene_presentation.placed_lights import TYPE_RID as PLACED_LIGHT_RID, snapshot_interfaces as placed_light_interfaces
+from scene_presentation.placed_lights_api import check_trash_restore as check_placed_light_trash_restore
 from realtime_channel import enrich_instances_with_realtime_channel
 from scene_interaction.service import get_runtime_status
 from dataset_activation import (
@@ -2139,9 +2141,10 @@ def get_object_types():
     instances_by_type = {}
     for inst in instance_store.list_all():
         instances_by_type.setdefault(inst.get("object_type_rid"), []).append(inst)
+    # NEW-16: the placed-light system type is managed on the environment page only.
     result = [
         _object_type_response(rid, ot, instances_by_type)
-        for rid, ot in _object_types.items()
+        for rid, ot in _object_types.items() if rid != PLACED_LIGHT_RID
     ]
     return jsonify(result)
 
@@ -2915,7 +2918,8 @@ def list_instances():
             item["object_type_name"] = SCENERY_NAME
             if item.get("hierarchy_path") == ["场景对象"]:
                 item["hierarchy_path"] = [SCENERY_NAME]
-    return jsonify(items)
+    # NEW-16: placed lights are listed on the environment page, not with devices.
+    return jsonify([item for item in items if item["object_type_rid"] != PLACED_LIGHT_RID])
 
 @app.route('/api/v2/instances', methods=['POST'])
 def spawn_instance():
@@ -3274,6 +3278,8 @@ def _build_snapshot(instance_id, ctx=None):
                 interfaces["I3D_Overlay"] = overlay_payload
         except Exception as overlay_error:
             print(f"[overlay] snapshot resolve failed instance={instance_id}: {overlay_error}")
+
+    interfaces.update(placed_light_interfaces(ot_rid, cfg, inst_meta.get("zone_id")))
 
     if ot_rid == SCENERY_RID:
         ot_name = SCENERY_NAME
@@ -6277,6 +6283,9 @@ def trash_restore(trash_id):
     if denied:
         return denied
     binding_conflict = check_trashed_binding_conflict(trash_id)
+    limit_error = check_placed_light_trash_restore(project_store, trash_id)
+    if limit_error:
+        return limit_error
     try:
         kind, restored_id = project_store.restore_trash(trash_id)
     except ValueError as e:

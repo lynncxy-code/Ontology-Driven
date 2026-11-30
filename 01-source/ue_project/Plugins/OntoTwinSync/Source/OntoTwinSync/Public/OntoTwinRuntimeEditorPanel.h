@@ -111,7 +111,10 @@ private:
     UFUNCTION() void CollapseLibraryPreview();
     UFUNCTION() void OpenModelsFolder();
     UFUNCTION() void SearchLibrary(const FText& Query);
-    enum class EModelSource : uint8 { Project, Local, ArtStudio };
+    // Order matches the library tabs; Lights is the built-in 「灯光」 tab (NEW-16).
+    enum class EModelSource : uint8 { Project, Local, ArtStudio, Lights };
+    bool bLightLibraryFull = false;
+    UFUNCTION() void ShowLightModels();
     EModelSource ModelSource = EModelSource::Project;
     UPROPERTY(Transient) UViewport* ModelViewport = nullptr;
     UPROPERTY(Transient) USizeBox* ModelPreviewBounds = nullptr;

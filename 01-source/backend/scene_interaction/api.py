@@ -197,7 +197,10 @@ def register_scene_interaction_routes(
         data = request.get_json(silent=True) or {}
         def action():
             binding, ue = runtime_binding(require_ue_identity=True)
-            return service.report_runtime(data, ue, binding.get("project_id"))
+            return service.report_runtime(
+                data, ue, binding.get("project_id"),
+                request.headers.get("X-OntoTwin-UE-Run-Id") or "",
+            )
         return execute(action)
 
     app.register_blueprint(blueprint)

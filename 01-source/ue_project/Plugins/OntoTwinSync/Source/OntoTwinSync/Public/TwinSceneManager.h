@@ -214,6 +214,10 @@ public:
               meta=(ShowOnlyInnerProperties))
     UOntoTwinUEAssetCatalogSyncComponent* AssetCatalogSync;
 
+    /** 4.7 NEW-15 全局灯光：唯一能写关卡太阳、天光、天空、雾和曝光的组件。 */
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="场景演出")
+    class UOntoTwinEnvironmentComponent* EnvironmentComponent;
+
     // ═══════════════════════════════════════════════════════════════════════
     // Runtime Editor（打包 exe 内的轻量场景编辑入口）
     // ═══════════════════════════════════════════════════════════════════════

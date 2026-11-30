@@ -11,6 +11,7 @@
 // ============================================================================
 
 #include "TwinSceneManager.h"
+#include "ScenePresentation/OntoTwinEnvironmentComponent.h"
 #include "RuntimeEditor/OntoTwinWallRules.h"
 #include "Framework/Application/SlateApplication.h"
 #include "OntoTwinConnectionContext.h"
@@ -202,6 +203,7 @@ ATwinSceneManager::ATwinSceneManager()
     InteractionManager = CreateDefaultSubobject<UTwinInteractionManagerComponent>(TEXT("SceneInteractionManager"));
     WebInteractionManager = CreateDefaultSubobject<UOntoTwinWebInteractionComponent>(TEXT("WebInteractionManager"));
     AssetCatalogSync = CreateDefaultSubobject<UOntoTwinUEAssetCatalogSyncComponent>(TEXT("AssetCatalogSync"));
+    EnvironmentComponent = CreateDefaultSubobject<UOntoTwinEnvironmentComponent>(TEXT("EnvironmentComponent"));
     UEProjectName = FApp::GetProjectName();
     UEProjectId = FString::Printf(TEXT("ueproj_%s"), *UEProjectName);
 }

@@ -1,6 +1,8 @@
 import copy
 import math
 
+from scene_presentation.validators import EnvironmentValidationError, validate_environment_status
+
 
 class SceneInteractionValidationError(ValueError):
     def __init__(self, errors):
@@ -657,6 +659,11 @@ def validate_runtime_status(payload):
     minimap_state = str(payload.get("minimap_state") or "disabled").strip().lower()
     if minimap_state not in ALLOWED_MINIMAP_STATES:
         _error(errors, "minimap_state", "未知小地图运行状态")
+    environment = None
+    try:
+        environment = validate_environment_status(payload.get("environment"))
+    except EnvironmentValidationError as exc:
+        errors.extend(exc.errors)
     if errors:
         raise SceneInteractionValidationError(errors)
     return {
@@ -672,4 +679,5 @@ def validate_runtime_status(payload):
         "realtime_channel": realtime_channel,
         "realtime_channels": realtime_channels,
         "minimap_state": minimap_state,
+        "environment": environment,
     }

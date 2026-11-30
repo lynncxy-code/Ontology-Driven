@@ -5949,6 +5949,10 @@ register_runtime_placement_routes(
 from scene_interaction import register_scene_interaction_routes
 register_scene_interaction_routes(app, project_store)
 
+from scene_interaction.service import list_runtime_statuses
+from scene_presentation import register_scene_presentation_routes
+register_scene_presentation_routes(app, project_store, list_runtime_statuses)
+
 from external_data_control import register_external_data_control_routes
 register_external_data_control_routes(app, project_store, get_runtime_status)
 

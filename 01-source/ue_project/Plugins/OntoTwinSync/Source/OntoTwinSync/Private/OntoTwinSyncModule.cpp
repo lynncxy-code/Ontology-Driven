@@ -4,6 +4,7 @@
 #include "HttpModule.h"
 #include "Misc/ConfigCacheIni.h"
 #include "Misc/CoreDelegates.h"
+#include "GameDelegates.h"
 #include "UI/OntoTwinGlassRenderer.h"
 
 namespace
@@ -58,7 +59,27 @@ public:
 		EnsureLoopbackHttpBypassesProxy();
 		// Slate creates configured processors during pre-world initialization, so reserve the slot now.
 		FOntoTwinGlassRenderer::ConfigureSlatePostBuffer();
+#if WITH_EDITOR
+		// Assets loaded by path at runtime are invisible to the cooker; list them explicitly.
+		CookHandle = FGameDelegates::Get().GetModifyCookDelegate().AddLambda(
+			[](TConstArrayView<const ITargetPlatform*>, TArray<FName>& Packages, TArray<FName>&)
+			{
+				Packages.AddUnique(FName(TEXT("/OntoTwinSync/ScenePresentation/DA_OntoTwinLightingPresets")));
+			});
+#endif
 	}
+
+	virtual void ShutdownModule() override
+	{
+#if WITH_EDITOR
+		FGameDelegates::Get().GetModifyCookDelegate().Remove(CookHandle);
+#endif
+	}
+
+private:
+#if WITH_EDITOR
+	FDelegateHandle CookHandle;
+#endif
 };
 
 IMPLEMENT_MODULE(FOntoTwinSyncModule, OntoTwinSync)

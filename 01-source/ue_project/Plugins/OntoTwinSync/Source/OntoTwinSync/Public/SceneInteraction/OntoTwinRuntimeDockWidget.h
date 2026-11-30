@@ -68,6 +68,9 @@ enum class EOntoTwinRuntimeDockAction : uint8
     TabSpace,
     TabBusiness,
     TabRoaming,
+    TabEnvironment,
+    SelectLightingPreset,
+    RestoreWebLighting,
     SelectZone,
     EnterZone,
     OpenBusiness,
@@ -131,8 +134,9 @@ private:
 };
 
 /**
- * Screen-space runtime Dock. All three tabs live in one fixed-height switcher,
- * while a single shared liquid-glass surface provides the backdrop.
+ * Screen-space runtime Dock. All tabs live in one switcher whose height follows
+ * the active tab's content (see the sizing rule in the .cpp), while a single
+ * shared liquid-glass surface provides the backdrop.
  */
 UCLASS()
 class ONTOTWINSYNC_API UOntoTwinRuntimeDockWidget : public UUserWidget
@@ -179,6 +183,31 @@ private:
 
     UPROPERTY()
     UWidgetSwitcher* ContentSwitcher = nullptr;
+
+    UPROPERTY()
+    USizeBox* ContentBounds = nullptr;
+
+    // One min-height wrapper per tab, measured to size the Dock (NEW-15).
+    UPROPERTY(Transient)
+    TArray<TObjectPtr<USizeBox>> TabContentWrappers;
+
+    UPROPERTY(Transient)
+    TArray<TObjectPtr<UScrollBox>> TabScrollBoxes;
+
+    UPROPERTY()
+    UOntoTwinRuntimeDockButton* EnvironmentTabButton = nullptr;
+
+    UPROPERTY(Transient)
+    TArray<TObjectPtr<UOntoTwinRuntimeDockButton>> LightingPresetButtons;
+
+    UPROPERTY()
+    UTextBlock* LightingStatusText = nullptr;
+
+    UPROPERTY()
+    UTextBlock* LightingBakedHint = nullptr;
+
+    UPROPERTY()
+    USizeBox* RestoreWebLightingBounds = nullptr;
 
     UPROPERTY()
     UOntoTwinRuntimeDockButton* SpaceTabButton = nullptr;
@@ -284,6 +313,8 @@ private:
     float DockAnimationTargetProgress = 0.0f;
     float DockAnimationElapsed = 0.0f;
     float DockAnimationDuration = 0.0f;
+    float CurrentContentHeight = 110.0f;
+    float EnvironmentRefreshElapsed = 0.0f;
 
     void BuildDefaultLayout();
     void BuildSpacePanel();
@@ -293,6 +324,12 @@ private:
     void RefreshSpaceSelector();
     void BuildBusinessPanel();
     void BuildRoamingPanel();
+    void BuildEnvironmentPanel();
+    void AddTabPanel(UWidget* Panel, float MaxHeight = 0.0f);
+    void UpdateContentHeight(float DeltaTime);
+    float CurrentDockHeight() const;
+    void UpdateEnvironmentState();
+    class UOntoTwinEnvironmentComponent* GetEnvironmentComponent() const;
     void BuildBusinessRows();
     void RefreshSpaceCatalog();
     void RefreshBusinessCatalog();

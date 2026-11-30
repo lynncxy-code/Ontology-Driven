@@ -8,8 +8,6 @@ from tenant_api import ApiError
 
 def attachment_reasons(project, iid, record, runtime_status=None, *, for_deletion=False):
     reasons = []
-    # A placed light only belongs to a room for grouping; it carries no business data (NEW-16).
-    is_light = record.get("object_type_rid") == "ontotwin.placed_light"
     if has_external_realtime_data(iid, runtime_status):
         reasons.append("外部实时数据（外部系统按此编号推送）。删除后外部推送将对不上。"
                        if for_deletion else "正在接收外部实时数据")
@@ -17,7 +15,8 @@ def attachment_reasons(project, iid, record, runtime_status=None, *, for_deletio
     panel = (config.get("interface_overrides") or {}).get("I3D_Overlay") or {}
     if panel.get("values"):
         reasons.append("已配置信息面板")
-    if record.get("zone_id") and not is_light:
+    # A placed light only belongs to a room for grouping; it carries no business data (NEW-16).
+    if record.get("zone_id") and record.get("object_type_rid") != "ontotwin.placed_light":
         reasons.append("已设置业务分区")
     if record.get("component_id") or any(c.get("bound_instance_id") == iid for c in project.get("components", {}).values()):
         reasons.append("已绑定构件")

@@ -2905,9 +2905,7 @@ def list_instances():
     切换数据集后，不属于当前数据集的实例自动隐藏（不删除，切回即恢复）。
     """
     all_inst = instance_store.list_all()
-    # NEW-16: placed lights are listed on the environment page, not with devices.
-    visible = [i for i in all_inst if i["object_type_rid"] in _object_types
-               and i["object_type_rid"] != PLACED_LIGHT_RID]
+    visible = [i for i in all_inst if i["object_type_rid"] in _object_types]
     runtime_status = get_runtime_status(project_store.get_active_id())
     items = enrich_instances_with_realtime_channel(visible, runtime_status)
     for item in items:
@@ -2915,7 +2913,8 @@ def list_instances():
             item["object_type_name"] = SCENERY_NAME
             if item.get("hierarchy_path") == ["场景对象"]:
                 item["hierarchy_path"] = [SCENERY_NAME]
-    return jsonify(items)
+    # NEW-16: placed lights are listed on the environment page, not with devices.
+    return jsonify([item for item in items if item["object_type_rid"] != PLACED_LIGHT_RID])
 
 @app.route('/api/v2/instances', methods=['POST'])
 def spawn_instance():

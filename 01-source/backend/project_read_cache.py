@@ -55,6 +55,7 @@ HOT_ROUTES = frozenset({
 NON_MUTATING_REQUESTS = frozenset({
     ("POST", "/api/v2/scene-interactions/runtime"),   # heartbeat (in-memory status)
     ("POST", "/api/v2/ue/assets/folders"),            # UE asset folder index file
+    ("POST", "/api/v2/scene-presentation/level-statuses"),  # NEW-14 read-only lookup
 })
 
 _READ_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})

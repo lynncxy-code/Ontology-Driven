@@ -225,6 +225,8 @@ _V2_PROJECTLESS_EXACT = {
     "/api/v2/cad/parse", "/api/v2/cad/latest", "/api/v2/cad/status",
     "/api/v2/presentation-library/status", "/api/v2/presentation-catalog",
     "/api/v2/presentation-library/catalog", "/api/v2/transforms",
+    # 4.7 NEW-14：UE 在未绑定的关卡上也要能查下拉框里各关卡的绑定状态（只读）。
+    "/api/v2/scene-presentation/level-statuses",
     # 预览型数据源读取发生在“我的数据集”尚未选定项目之前；最终发布
     # 仍必须携带显式 project_id。把预检和预览放在项目上下文之外，
     # 避免用户还没创建项目就被旧路由拦成 project_id_required。
@@ -243,6 +245,9 @@ _V2_PROJECTLESS_EXACT = {
 # 这里只放行「带 UE 身份、且没带 project_id」的请求；一旦 UE 开始上报
 # project_id，仍走下面的工程／场景绑定校验，不会跳过 ue_project_mismatch。
 _V2_UE_ASSET_PREFIX = "/api/v2/ue/assets/"
+# 写入路由自己逐行核对目标数据集的编辑权限（4.7 NEW-14 关卡切换配置页一次保存
+# 同一 UE 程序里多个数据集的转场）。守卫只要求对当前数据集有查看权限。
+_V2_ROW_AUTHORIZED_WRITES = {"/api/v2/scene-presentation/level-switch"}
 
 
 def _explicit_project_id():
@@ -315,7 +320,7 @@ def _bind_explicit_v2_project():
         role = legacy_project_role(pid)
         if role == "none":
             return jsonify({"error": "forbidden", "message": "无权访问该项目"}), 403
-        if request.method not in {"GET", "HEAD", "OPTIONS"}:
+        if request.method not in {"GET", "HEAD", "OPTIONS"} and request.path not in _V2_ROW_AUTHORIZED_WRITES:
             # 旧路由也必须遵守项目级 edit 授权；组织 editor 只代表
             # 有资格建项目，不代表可以写入本工厂所有项目。
             write_role = legacy_project_role(pid, minimum="edit")

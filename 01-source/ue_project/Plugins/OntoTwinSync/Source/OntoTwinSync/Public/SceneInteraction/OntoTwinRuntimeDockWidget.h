@@ -9,6 +9,7 @@
 
 class UButton;
 class UBorder;
+class UCanvasPanel;
 class UCanvasPanelSlot;
 class UComboBoxString;
 class UHorizontalBox;
@@ -19,6 +20,7 @@ class USizeBox;
 class UTextBlock;
 class UVerticalBox;
 class UWidgetSwitcher;
+class UWrapBox;
 class UTwinInteractionManagerComponent;
 
 enum class EOntoTwinRuntimeDockIcon : uint8
@@ -33,7 +35,8 @@ enum class EOntoTwinRuntimeDockIcon : uint8
     Skin,
     ReturnRoute,
     RestartRoute,
-    ReloadCharacter
+    ReloadCharacter,
+    Exit
 };
 
 /** A single-stroke icon renderer shared by the runtime Dock controls. */
@@ -83,7 +86,10 @@ enum class EOntoTwinRuntimeDockAction : uint8
     CycleSkin,
     ResumeRoute,
     RestartRoute,
-    ReloadCharacter
+    ReloadCharacter,
+    RequestExit,
+    ConfirmExit,
+    CancelExit
 };
 
 /** Button with a small runtime payload, used by dynamically built tree/list rows. */
@@ -147,6 +153,12 @@ public:
     void SetInteractionManager(UTwinInteractionManagerComponent* InManager);
     void RefreshFromManager();
     void SetDockOpen(bool bOpen);
+    void SetExitConfirmOpen(bool bOpen);
+    bool IsExitConfirmOpen() const { return bExitConfirmOpen; }
+    void ApplyBusinessCatalog(
+        const TArray<FString>& InIds,
+        const TArray<FString>& InNames,
+        const TArray<int32>& InCounts);
     void HandleDockAction(
         EOntoTwinRuntimeDockAction Action,
         const FString& Payload,
@@ -155,6 +167,12 @@ public:
 protected:
     virtual TSharedRef<SWidget> RebuildWidget() override;
     virtual void NativeTick(const FGeometry& MyGeometry, float InDeltaTime) override;
+    virtual FReply NativeOnPreviewKeyDown(
+        const FGeometry& InGeometry,
+        const FKeyEvent& InKeyEvent) override;
+    virtual FReply NativeOnKeyDown(
+        const FGeometry& InGeometry,
+        const FKeyEvent& InKeyEvent) override;
 
 private:
     UPROPERTY()
@@ -222,6 +240,18 @@ private:
     UOntoTwinRuntimeDockButton* SceneEditButton = nullptr;
 
     UPROPERTY()
+    UOntoTwinRuntimeDockButton* ExitAppButton = nullptr;
+
+    UPROPERTY()
+    UOverlay* ExitConfirmOverlay = nullptr;
+
+    UPROPERTY()
+    UOntoTwinRuntimeDockButton* ExitCancelButton = nullptr;
+
+    UPROPERTY()
+    UOntoTwinRuntimeDockButton* ExitConfirmButton = nullptr;
+
+    UPROPERTY()
     UTextBlock* SpaceBreadcrumb = nullptr;
 
     UPROPERTY()
@@ -234,7 +264,7 @@ private:
     UOntoTwinRuntimeDockButton* EnterSpaceButton = nullptr;
 
     UPROPERTY()
-    UVerticalBox* BusinessList = nullptr;
+    UWrapBox* BusinessList = nullptr;
 
     UPROPERTY()
     UTextBlock* BusinessScopeText = nullptr;
@@ -307,6 +337,8 @@ private:
     bool bDockAnimationActive = false;
     bool bDrawerFocusVisible = false;
     bool bSpaceSelectorsDirty = false;
+    bool bExitConfirmOpen = false;
+    bool bBusinessCatalogInitialized = false;
     float SpaceRefreshElapsed = 0.0f;
     float DockAnimationProgress = 0.0f;
     float DockAnimationStartProgress = 0.0f;
@@ -317,6 +349,7 @@ private:
     float EnvironmentRefreshElapsed = 0.0f;
 
     void BuildDefaultLayout();
+    void BuildExitConfirmOverlay(UCanvasPanel* Root);
     void BuildSpacePanel();
     UOverlay* MakeGlassLayers(const FName Name);
     USizeBox* WrapSpaceControl(UWidget* Control);

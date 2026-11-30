@@ -55,6 +55,7 @@
 #include "InputModifiers.h"
 #include "Interfaces/IHttpResponse.h"
 #include "Kismet/GameplayStatics.h"
+#include "Kismet/KismetSystemLibrary.h"
 #include "HAL/FileManager.h"
 #include "GenericPlatform/GenericPlatformHttp.h"
 #include "Misc/FileHelper.h"
@@ -5164,6 +5165,28 @@ void UTwinInteractionManagerComponent::ToggleRuntimeEditor()
     if (!SceneManager) return;
     SceneManager->ToggleRuntimeEditMode();
     RefreshHud();
+}
+
+void UTwinInteractionManagerComponent::SetExitApplicationHandlerForTest(
+    TFunction<void()> InHandler)
+{
+    ExitApplicationHandlerForTest = MoveTemp(InHandler);
+}
+
+void UTwinInteractionManagerComponent::RequestExitApplication()
+{
+    if (ExitApplicationHandlerForTest)
+    {
+        ExitApplicationHandlerForTest();
+        return;
+    }
+    UWorld* World = GetWorld();
+    if (!World) return;
+    APlayerController* TargetPC = PlayerController
+        ? PlayerController
+        : World->GetFirstPlayerController();
+    UE_LOG(LogTemp, Log, TEXT("OntoTwin: User confirmed application exit from RuntimeDock."));
+    UKismetSystemLibrary::QuitGame(World, TargetPC, EQuitPreference::Quit, false);
 }
 
 bool UTwinInteractionManagerComponent::CanToggleFirstPersonCrosshair() const

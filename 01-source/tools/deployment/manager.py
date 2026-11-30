@@ -55,15 +55,8 @@ def write_json(path, data):
 WEBUI_SETTINGS_SECTION = '/Script/WebUI.WebInterfaceSettings'
 
 
-def ensure_webui_unlicensed_config(project):
-    """Disable WebUI Accelerated Paint by default unless the project already set a key or preference."""
-    game_ini = Path(project).parent / 'Config/DefaultGame.ini'
-    no_links(game_ini)
-    target = disk_path(game_ini)
-    raw = ''
-    if target.is_file():
-        with target.open('rb') as stream:
-            raw = stream.read().decode('utf-8-sig')
+def webui_unlicensed_text(raw):
+    """Return raw with WebUI Accelerated Paint disabled, or None when a key or explicit choice already exists."""
     nl = '\r\n' if ('\r\n' in raw or (not raw and os.name == 'nt')) else '\n'
     lines = raw.splitlines() if raw else []
     in_target = False
@@ -83,23 +76,92 @@ def ensure_webui_unlicensed_config(project):
             key = key.strip().casefold()
             value = value.strip().strip('"')
             if key == 'bforcedisableacceleratedpaint':
-                return False
+                return None
             if key == 'licensekey' and value:
-                return False
+                return None
     if first_section_idx is not None:
         updated_lines = [*lines[:first_section_idx + 1], 'bForceDisableAcceleratedPaint=True', *lines[first_section_idx + 1:]]
-        updated = nl.join(updated_lines) + (nl if raw.endswith(('\r\n', '\n')) else '')
-    elif not raw.strip():
-        updated = f'[{WEBUI_SETTINGS_SECTION}]{nl}bForceDisableAcceleratedPaint=True{nl}'
-    else:
-        updated = f"{raw.rstrip()}{nl}{nl}[{WEBUI_SETTINGS_SECTION}]{nl}bForceDisableAcceleratedPaint=True{nl}"
+        return nl.join(updated_lines) + (nl if raw.endswith(('\r\n', '\n')) else '')
+    if not raw.strip():
+        return f'[{WEBUI_SETTINGS_SECTION}]{nl}bForceDisableAcceleratedPaint=True{nl}'
+    return f"{raw.rstrip()}{nl}{nl}[{WEBUI_SETTINGS_SECTION}]{nl}bForceDisableAcceleratedPaint=True{nl}"
+
+
+def read_ini_text(path):
+    target = disk_path(path)
+    if not target.is_file():
+        return ''
+    with target.open('rb') as stream:
+        return stream.read().decode('utf-8-sig')
+
+
+def replace_text_file(path, text):
+    """Atomically replace a text file; never leave the temporary file behind."""
+    target = disk_path(path)
     target.parent.mkdir(parents=True, exist_ok=True)
     temporary = target.with_suffix(target.suffix + '.tmp')
-    with temporary.open('wb') as stream:
-        stream.write(updated.encode('utf-8'))
-        stream.flush()
-        os.fsync(stream.fileno())
-    os.replace(temporary, target)
+    try:
+        with temporary.open('wb') as stream:
+            stream.write(text.encode('utf-8'))
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary, target)
+    finally:
+        if temporary.exists():
+            temporary.unlink()
+
+
+def is_read_only(path):
+    target = disk_path(path)
+    return target.is_file() and not os.access(target, os.W_OK)
+
+
+def ensure_webui_unlicensed_config(project, log=print):
+    """Disable WebUI Accelerated Paint by default unless the project already set a key or preference.
+
+    A read-only or locked DefaultGame.ini is skipped with a notice: it must never fail an install or update.
+    """
+    game_ini = Path(project).parent / 'Config/DefaultGame.ini'
+    no_links(game_ini)
+    updated = webui_unlicensed_text(read_ini_text(game_ini))
+    if updated is None:
+        return False
+    hint = (f'未能自动写入 WebUI 免授权配置：{game_ini}{{}}。打包后若弹出 WebUI 授权提示，'
+            f'请在该文件的 [{WEBUI_SETTINGS_SECTION}] 段加入 bForceDisableAcceleratedPaint=True。')
+    if is_read_only(game_ini):
+        log(hint.format(' 是只读文件（可能被版本管理工具锁定）'))
+        return False
+    try:
+        replace_text_file(game_ini, updated)
+    except OSError as exc:
+        log(hint.format(f'（{exc.strerror or exc}）'))
+        return False
+    return True
+
+
+def restore_webui_config(project, backup_ini, log=print):
+    """Undo only our own WebUI insertion; leave the file alone if anyone else changed it since."""
+    game_ini = Path(project).parent / 'Config/DefaultGame.ini'
+    no_links(game_ini)
+    if not disk_path(game_ini).is_file():
+        return False
+    current = read_ini_text(game_ini)
+    original = read_ini_text(backup_ini) if disk_path(backup_ini).is_file() else None
+    if original is not None and current == original:
+        return False
+    if current != webui_unlicensed_text(original or ''):
+        log(f'DefaultGame.ini 在更新后另有改动，保留现状：{game_ini}')
+        return False
+    try:
+        if is_read_only(game_ini):
+            raise PermissionError('只读文件')
+        if original is None:
+            disk_path(game_ini).unlink()
+        else:
+            replace_text_file(game_ini, original)
+    except OSError as exc:
+        log(f'未能退回 DefaultGame.ini（{getattr(exc, "strerror", None) or exc}）：{game_ini}')
+        return False
     return True
 
 
@@ -405,7 +467,7 @@ class Manager:
             state = self.state()
             project = Path(project).absolute()
             self.check_project(project)
-            ensure_webui_unlicensed_config(project)
+            ensure_webui_unlicensed_config(project, self.log)
             if str(project).casefold() not in {p.casefold() for p in state['projects']}:
                 state['projects'].append(str(project))
                 write_json(self.state_file, state)
@@ -624,7 +686,7 @@ class Manager:
             target.rename(parked)
             prepared.rename(target)
         for project in dict.fromkeys(Path(item['project']) for item in transaction['plans']):
-            ensure_webui_unlicensed_config(project)
+            ensure_webui_unlicensed_config(project, self.log)
 
     def update(self, release, all_projects_confirmed=False):
         with self.locked():
@@ -728,6 +790,9 @@ class Manager:
                     if target.exists():
                         target.rename(parked.parent / ('failed-' + uuid.uuid4().hex[:8]))
                     parked.rename(target)
+            for index, project in {item['index']: item['project'] for item in tx['plans']}.items():
+                if (backup / 'projects' / str(index) / Path(project).name).is_file():  # this project was backed up
+                    restore_webui_config(project, backup / 'projects' / str(index) / 'Config/DefaultGame.ini', self.log)
             self.compose(old, 'up', '-d', '--pull', 'never', public=False)
             self.health(old)
             if prior_stage not in ('publishing', 'recovering_public') and tx.get('before') and self.audit(old) != tx['before']:

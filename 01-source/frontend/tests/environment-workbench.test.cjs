@@ -173,6 +173,14 @@ vm.runInContext('var axios = this.axios; var document = this.document; var setIn
     assert.equal(w.weatherPartial.value, '1 台 UE 未安装天气插件');
     assert.equal(w.summaryText.value, '2 台 UE 在线，其中 1 台临时切到了雪 · 大。');
     assert.equal(w.clientLine(w.state.runtime.clients[1]), '当前：关卡原样，与网页设定一致；天气临时：雪 · 大');
+    assert.equal(w.clientDot(w.state.runtime.clients[1]), 'dot-warn', 'weather temporary shows warning dot');
+    // Returning from rain/heavy to clear when saved is already clear/medium is not dirty.
+    w.state.savedWeather = { type: 'clear', intensity: 'medium' };
+    w.state.saved = JSON.parse(JSON.stringify(w.draft));
+    w.weather.type = 'rain'; w.weather.intensity = 'heavy';
+    assert.equal(w.dirty.value, true);
+    w.weather.type = 'clear';
+    assert.equal(w.dirty.value, false, 'clear ignores intensity when checking dirty');
     weatherScope.stop();
     console.log('PASS: environment menu entries, feature whitelist, template compiles, multi-UE summary wording, per-preset adjustments, dirty tracking, summary consistency, dataset switch on save, weather selection/strength/gray/summary');
 })().catch(error => { console.error(error); process.exit(1); });

@@ -250,12 +250,36 @@ void UOntoTwinEnvironmentComponent::EndPlay(const EEndPlayReason::Type EndPlayRe
     }
     // The weather provider always cleans up its own objects when the level ends (PRD 4.3).
     ClearAppliedWeather();
+    if (WeatherFog)
+    {
+        WeatherFog->DestroyComponent();
+        WeatherFog = nullptr;
+    }
     if (PostProcess)
     {
         PostProcess->DestroyComponent();
         PostProcess = nullptr;
     }
     Super::EndPlay(EndPlayReason);
+}
+
+void UOntoTwinEnvironmentComponent::EnsureWeatherFogComponent()
+{
+    AActor* Owner = GetOwner();
+    if (WeatherFog || !Owner) return;
+    WeatherFog = NewObject<UExponentialHeightFogComponent>(
+        Owner, TEXT("OntoTwinWeatherHeightFog"), RF_Transient);
+    WeatherFog->SetFogDensity(0.0f);
+    WeatherFog->SetFogHeightFalloff(0.08f);
+    WeatherFog->SetFogMaxOpacity(0.92f);
+    WeatherFog->SetStartDistance(0.0f);
+    WeatherFog->SetFogInscatteringColor(FLinearColor(0.55f, 0.60f, 0.68f, 1.0f));
+    WeatherFog->SetVisibility(false);
+    if (USceneComponent* Root = Owner->GetRootComponent())
+    {
+        WeatherFog->SetupAttachment(Root);
+    }
+    WeatherFog->RegisterComponent();
 }
 
 void UOntoTwinEnvironmentComponent::EnsurePostProcessComponent()
@@ -687,8 +711,9 @@ void UOntoTwinEnvironmentComponent::ApplyWeatherProjection(const TSharedPtr<FJso
         return;
     }
     // Compare the weather content only, like the lighting: other web edits never
-    // cancel a temporary weather.
-    if (bHasWebWeather && Incoming == WebWeather) return;
+    // cancel a temporary weather. Clear weather has no strength, so two clear
+    // settings with different saved intensities count as unchanged.
+    if (bHasWebWeather && SameWeather(Incoming, WebWeather)) return;
     const bool bContentChanged = bHasWebWeather;
     WebWeather = Incoming;
     bHasWebWeather = true;
@@ -831,6 +856,37 @@ void UOntoTwinEnvironmentComponent::Recompose(const TCHAR* Reason)
             FogComponent->SetFogInscatteringColor(Inscattering);
             bLightingChanged = true;
         }
+        if (WeatherFog && WeatherFog->IsVisible())
+        {
+            WeatherFog->SetFogDensity(0.0f);
+            WeatherFog->SetVisibility(false);
+        }
+    }
+    else if (Weather.FogDensityAdd > KINDA_SMALL_NUMBER)
+    {
+        EnsureWeatherFogComponent();
+        if (WeatherFog)
+        {
+            const FLinearColor NeutralFog = FLinearColor(0.55f, 0.60f, 0.68f, 1.0f) * Params.FogInscatteringTint;
+            if (!WeatherFog->IsVisible() || !FMath::IsNearlyEqual(WeatherFog->FogDensity, Weather.FogDensityAdd))
+            {
+                WeatherFog->SetFogDensity(Weather.FogDensityAdd);
+                WeatherFog->SetFogInscatteringColor(NeutralFog);
+                WeatherFog->SetVisibility(true);
+                bLightingChanged = true;
+            }
+            else if (!WeatherFog->FogInscatteringLuminance.Equals(NeutralFog))
+            {
+                WeatherFog->SetFogInscatteringColor(NeutralFog);
+                bLightingChanged = true;
+            }
+        }
+    }
+    else if (WeatherFog && WeatherFog->IsVisible())
+    {
+        WeatherFog->SetFogDensity(0.0f);
+        WeatherFog->SetVisibility(false);
+        bLightingChanged = true;
     }
 
     // 4) HDRI / blueprint sky sphere
@@ -923,7 +979,7 @@ TSharedRef<FJsonObject> UOntoTwinEnvironmentComponent::BuildHeartbeatStatus() co
     Status->SetBoolField(TEXT("weather_available"), bWeatherAvailable);
     Status->SetStringField(TEXT("weather_type"), WeatherTypeId(Shown.Type));
     Status->SetStringField(TEXT("weather_intensity"), WeatherIntensityId(Shown.Intensity));
-    Status->SetBoolField(TEXT("weather_temporary"), bWeatherTemporary);
+    Status->SetBoolField(TEXT("weather_temporary"), bWeatherAvailable && bWeatherTemporary);
     if (WebRevision >= 0) Status->SetNumberField(TEXT("environment_revision"), WebRevision);
     else Status->SetField(TEXT("environment_revision"), MakeShared<FJsonValueNull>());
     TArray<TSharedPtr<FJsonValue>> Missing;

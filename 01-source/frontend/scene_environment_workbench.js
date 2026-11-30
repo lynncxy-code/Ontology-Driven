@@ -39,7 +39,8 @@
     if (value && WEATHER_INTENSITIES.some(([id]) => id === value.intensity)) result.intensity = value.intensity;
     return result;
   }
-  const sameWeather = (a, b) => a.type === b.type && a.intensity === b.intensity;
+  // 晴没有强度，两种不同强度值的「晴」视作同一天气。
+  const sameWeather = (a, b) => a.type === b.type && (a.type === "clear" || a.intensity === b.intensity);
   const WEATHER_HINTS = {
     clear: "关卡原样，不加天气效果",
     overcast: "云层变厚，阳光变暗",
@@ -317,7 +318,7 @@
       }
       function clientDot(item) {
         if (!item.reports_environment) return "dot-muted";
-        if (item.temporary || item.baked_lighting) return "dot-warn";
+        if (item.temporary || item.weather_temporary || item.baked_lighting) return "dot-warn";
         return "dot-ok";
       }
       function assignDraft(value, weatherValue) {

@@ -119,6 +119,7 @@ public:
     void CaptureLevelSnapshot();
     void Recompose(const TCHAR* Reason);
     UPostProcessComponent* GetPostProcessComponent() const { return PostProcess; }
+    UExponentialHeightFogComponent* GetWeatherFogComponent() const { return WeatherFog; }
 
 protected:
     virtual void BeginPlay() override;
@@ -155,6 +156,11 @@ private:
 
     UPROPERTY(Transient)
     TObjectPtr<UPostProcessComponent> PostProcess = nullptr;
+
+    // On-demand height fog used only when the level has no artist-placed fog
+    // and weather requests FogDensityAdd > 0 (e.g. Fog weather in fogless maps).
+    UPROPERTY(Transient)
+    TObjectPtr<UExponentialHeightFogComponent> WeatherFog = nullptr;
 
     UPROPERTY(Transient)
     TObjectPtr<const UOntoTwinEnvironmentPresetAsset> Presets = nullptr;
@@ -203,6 +209,7 @@ private:
     void OnWeatherProviderUnregistered(const FName& Type, IModularFeature* Feature);
 
     void EnsurePostProcessComponent();
+    void EnsureWeatherFogComponent();
     void CaptureSkySphere();
     void RestoreLevel();
 };

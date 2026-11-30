@@ -262,6 +262,39 @@ bool FOntoTwinEnvironmentPerPresetTest::RunTest(const FString& Parameters)
 
 namespace
 {
+/** Suspends any already-registered weather providers (e.g. OntoTwinWeather_UDS) for unit test isolation. */
+struct FScopedSuspendOtherWeatherProviders
+{
+    TArray<IOntoTwinWeatherProvider*> Suspended;
+
+    FScopedSuspendOtherWeatherProviders()
+    {
+        IModularFeatures& Features = IModularFeatures::Get();
+        const FName FeatureName = IOntoTwinWeatherProvider::GetModularFeatureName();
+        Suspended = Features.GetModularFeatureImplementations<IOntoTwinWeatherProvider>(FeatureName);
+        for (IOntoTwinWeatherProvider* Provider : Suspended)
+        {
+            if (Provider)
+            {
+                Features.UnregisterModularFeature(FeatureName, Provider);
+            }
+        }
+    }
+
+    ~FScopedSuspendOtherWeatherProviders()
+    {
+        IModularFeatures& Features = IModularFeatures::Get();
+        const FName FeatureName = IOntoTwinWeatherProvider::GetModularFeatureName();
+        for (IOntoTwinWeatherProvider* Provider : Suspended)
+        {
+            if (Provider)
+            {
+                Features.RegisterModularFeature(FeatureName, Provider);
+            }
+        }
+    }
+};
+
 /** Test-only provider: no particles, a fixed light correction, counts the calls. */
 class FFakeWeatherProvider : public IOntoTwinWeatherProvider
 {
@@ -286,6 +319,7 @@ public:
     }
 
     virtual FString GetWeatherProviderId() const override { return TEXT("fake"); }
+    virtual int32 GetWeatherProviderPriority() const override { return 1000; }
     virtual bool IsAvailable(const UWorld* World) const override { return bAvailable && World; }
     virtual FOntoTwinWeatherLightingModifier Apply(
         UWorld* World, const EOntoTwinWeatherType Type, const EOntoTwinWeatherIntensity Intensity) override
@@ -326,6 +360,7 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FOntoTwinWeatherWithoutProviderTest,
 
 bool FOntoTwinWeatherWithoutProviderTest::RunTest(const FString& Parameters)
 {
+    FScopedSuspendOtherWeatherProviders IsolateProviders;
     FEnvironmentTestWorld Test(EComponentMobility::Movable, true);
     UOntoTwinEnvironmentComponent* Env = Test.Environment;
     const float SunIntensity = Test.Sun->Intensity;
@@ -356,6 +391,7 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FOntoTwinWeatherPipelineTest,
 
 bool FOntoTwinWeatherPipelineTest::RunTest(const FString& Parameters)
 {
+    FScopedSuspendOtherWeatherProviders IsolateProviders;
     FEnvironmentTestWorld Test(EComponentMobility::Movable, true);
     UOntoTwinEnvironmentComponent* Env = Test.Environment;
     const float SunIntensity = Test.Sun->Intensity;
@@ -420,6 +456,7 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FOntoTwinWeatherTemporaryTest,
 
 bool FOntoTwinWeatherTemporaryTest::RunTest(const FString& Parameters)
 {
+    FScopedSuspendOtherWeatherProviders IsolateProviders;
     FEnvironmentTestWorld Test(EComponentMobility::Movable, true);
     UOntoTwinEnvironmentComponent* Env = Test.Environment;
     FFakeWeatherProvider Provider;
@@ -455,6 +492,30 @@ bool FOntoTwinWeatherTemporaryTest::RunTest(const FString& Parameters)
     TestEqual(TEXT("Strength change re-applies"), Provider.Applies, Before + 1);
     Env->SetTemporaryWeather(WeatherOf(EOntoTwinWeatherType::Rain, EOntoTwinWeatherIntensity::Light));
     TestFalse(TEXT("Choosing the web weather ends the temporary state"), Env->IsWeatherTemporary());
+
+    // Saving clear with a different stored intensity does not cancel temporary weather.
+    Env->ApplyRuntimeProjection(WithWeather(Projection(12, TEXT("level_default")), TEXT("clear"), TEXT("medium")));
+    Env->SetTemporaryWeather(WeatherOf(EOntoTwinWeatherType::Fog, EOntoTwinWeatherIntensity::Heavy));
+    Env->ApplyRuntimeProjection(WithWeather(Projection(13, TEXT("level_default")), TEXT("clear"), TEXT("light")));
+    TestTrue(TEXT("Clear intensity change keeps temporary weather"), Env->IsWeatherTemporary());
+
+    // If the provider stops allowing this map, heartbeat stops reporting weather_temporary.
+    Provider.bAvailable = false;
+    TestFalse(TEXT("Unavailable map clears heartbeat weather_temporary"),
+        Env->BuildHeartbeatStatus()->GetBoolField(TEXT("weather_temporary")));
+    Provider.bAvailable = true;
+
+    // A fogless map still renders weather fog on demand and hides it on Clear.
+    FEnvironmentTestWorld Fogless(EComponentMobility::Movable, false);
+    Fogless.Environment->ApplyRuntimeProjection(WithWeather(Projection(1, TEXT("level_default")), TEXT("fog"), TEXT("heavy")));
+    TestTrue(TEXT("Fogless map spawns visible WeatherFog for FogDensityAdd"),
+        Fogless.Environment->GetWeatherFogComponent() != nullptr
+        && Fogless.Environment->GetWeatherFogComponent()->IsVisible()
+        && FMath::IsNearlyEqual(Fogless.Environment->GetWeatherFogComponent()->FogDensity, 0.08f, 0.0001f));
+    Fogless.Environment->ApplyRuntimeProjection(WithWeather(Projection(2, TEXT("level_default")), TEXT("clear"), TEXT("medium")));
+    TestTrue(TEXT("Clear hides WeatherFog on fogless map"),
+        Fogless.Environment->GetWeatherFogComponent() != nullptr
+        && !Fogless.Environment->GetWeatherFogComponent()->IsVisible());
     return true;
 }
 

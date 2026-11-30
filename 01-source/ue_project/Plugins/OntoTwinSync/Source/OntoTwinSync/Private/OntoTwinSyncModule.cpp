@@ -64,10 +64,10 @@ public:
 		CookHandle = FGameDelegates::Get().GetModifyCookDelegate().AddLambda(
 			[](TConstArrayView<const ITargetPlatform*>, TArray<FName>& Packages, TArray<FName>&)
 			{
-				Packages.AddUnique(FName(TEXT("/OntoTwinSync/ScenePresentation/DA_OntoTwinLightingPresets")));
 				// 4.7 NEW-16: the F10 bulb icon of placed lights.
 				Packages.AddUnique(FName(TEXT("/Engine/BasicShapes/Sphere")));
 				Packages.AddUnique(FName(TEXT("/Engine/BasicShapes/BasicShapeMaterial")));
+				Packages.AddUnique(FName(TEXT("/OntoTwinSync/ScenePresentation/DA_OntoTwinLightingPresets")));
 			});
 #endif
 	}

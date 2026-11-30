@@ -170,9 +170,14 @@
       const ueChipText = computed(() => {
         const runtime = state.runtime;
         if (!runtime.online_count) return "UE 未连接";
-        return runtime.temporary_count ? `${runtime.online_count} 台 UE · ${runtime.temporary_count} 台临时切换` : `${runtime.online_count} 台 UE 在线`;
+        const g = runtimeGroups.value;
+        const other = g.temporary.length + g.pending.length + g.legacy.length;
+        return other ? `${runtime.online_count} 台 UE · ${other} 台未用网页设定` : `${runtime.online_count} 台 UE 在线`;
       });
-      const ueDot = computed(() => !state.runtime.online_count ? "dot-muted" : (state.runtime.temporary_count ? "dot-warn" : "dot-ok"));
+      const ueDot = computed(() => {
+        if (!state.runtime.online_count) return "dot-muted";
+        return runtimeGroups.value.ok.length === state.runtime.clients.length ? "dot-ok" : "dot-warn";
+      });
       const current = computed(() => draft.adjustments[draft.preset]);
       const presetUnsaved = id => !sameAdjustment(draft.adjustments[id], state.saved.adjustments[id]);
       const presetTuned = id => !sameAdjustment(draft.adjustments[id], NEUTRAL());
@@ -195,13 +200,31 @@
         if (Math.abs(value) < 0.001) return "原样";
         return (value < 0 ? "偏冷 " : "偏暖 ") + Math.abs(value).toFixed(2);
       });
+      // 逐台归类，汇总和明细用同一套判断，不会互相矛盾。
+      const clientKind = item => {
+        if (!item.reports_environment) return "legacy";
+        if (item.temporary) return "temporary";
+        if (item.environment_revision != null && item.environment_revision < state.revision) return "pending";
+        return "ok";
+      };
+      const runtimeGroups = computed(() => {
+        const groups = { ok: [], temporary: [], pending: [], legacy: [] };
+        for (const item of state.runtime.clients || []) groups[clientKind(item)].push(item);
+        return groups;
+      });
       const summaryText = computed(() => {
         const runtime = state.runtime;
         if (!runtime.online_count) return "目前没有 UE 在线。";
-        const temporary = runtime.clients.filter(item => item.temporary);
-        if (!temporary.length) return `${runtime.online_count} 台 UE 在线，都在使用网页设定。`;
-        const presets = [...new Set(temporary.map(item => presetLabel(item.lighting_preset)))].join("、");
-        return `${runtime.online_count} 台 UE 在线，其中 ${temporary.length} 台临时切到了${presets}。`;
+        const g = runtimeGroups.value;
+        const parts = [];
+        if (g.temporary.length) {
+          const presets = [...new Set(g.temporary.map(item => presetLabel(item.lighting_preset)))].join("、");
+          parts.push(`${g.temporary.length} 台临时切到了${presets}`);
+        }
+        if (g.pending.length) parts.push(`${g.pending.length} 台正在应用最新设定`);
+        if (g.legacy.length) parts.push(`${g.legacy.length} 台插件较旧，没有回报灯光`);
+        if (!parts.length) return `${runtime.online_count} 台 UE 在线，都在使用网页设定。`;
+        return `${runtime.online_count} 台 UE 在线，其中 ${parts.join("，")}。`;
       });
       function clientLine(item) {
         if (!item.reports_environment) return "这台 UE 的插件版本较旧，没有回报灯光状态";
@@ -237,9 +260,15 @@
         if (state.loading || state.saving || document.hidden) return;
         try {
           const data = (await axios.get("/api/v2/scene-interactions/environment")).data;
-          if (Number(data.revision || 0) !== state.revision && !dirty.value) applyResponse(data);
+          if (data.project_id && state.projectId && data.project_id !== state.projectId) projectSwitched(data);
+          else if (Number(data.revision || 0) !== state.revision && !dirty.value) applyResponse(data);
           else state.runtime = data.runtime || state.runtime;
         } catch (_) { /* 下一轮再试，不打扰用户 */ }
+      }
+      function projectSwitched(data) {
+        const hadDraft = dirty.value;
+        applyResponse(data);
+        emit("toast", hadDraft ? "打开的数据集已切换，已读取新数据集的灯光设定，之前未保存的修改没有保存" : "打开的数据集已切换，已读取新数据集的灯光设定", hadDraft ? "err" : "ok");
       }
       function resetDraft() { assignDraft(DEFAULT_LIGHTING()); }
       function resetCurrent() { Object.assign(draft.adjustments[draft.preset], NEUTRAL()); }
@@ -257,9 +286,15 @@
         } catch (error) {
           const data = error.response?.data || {};
           if (error.response?.status === 409) {
-            // 别人刚改过灯光：保留当前草稿，只刷新基线版本，提示再保存一次。
+            // 打开的数据集换了：丢掉草稿、读新数据集，绝不把旧草稿存进新数据集。
+            // 同一数据集别人刚改过灯光：保留草稿，只刷新基线版本，提示再保存一次。
             try {
-              applyResponse((await axios.get("/api/v2/scene-interactions/environment")).data, { keepDraft: true });
+              const latest = (await axios.get("/api/v2/scene-interactions/environment")).data;
+              if (data.error === "project changed" || (latest.project_id && latest.project_id !== state.projectId)) {
+                projectSwitched(latest);
+                return;
+              }
+              applyResponse(latest, { keepDraft: true });
               emit("toast", `灯光设定刚被别人修改过（已刷新到版本 ${state.revision}），确认无误后请再点一次保存`, "err");
             } catch (_) { emit("toast", "保存冲突，且无法读取最新设定，请刷新页面", "err"); }
           } else {

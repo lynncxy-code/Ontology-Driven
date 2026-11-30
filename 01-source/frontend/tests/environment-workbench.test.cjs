@@ -101,6 +101,25 @@ vm.runInContext('var axios = this.axios; var document = this.document; var setIn
     assert.equal(exposed.isDefault.value, true);
     assert.equal(exposed.dirty.value, true);
     assert.equal(exposed.dirtyText.value, '未保存：「白天」的参数');
+    // Summary must agree with the per-UE lines: an old plugin or a UE still applying is not "using the web".
+    exposed.state.runtime = { online_count: 2, temporary_count: 0, baked_lighting: false, clients: [
+        { run_id: 'a', reports_environment: false, temporary: false, missing_targets: [] },
+        { run_id: 'b', reports_environment: true, lighting_preset: 'level_default', temporary: false, environment_revision: 2, missing_targets: [] },
+    ] };
+    assert.equal(exposed.summaryText.value, '2 台 UE 在线，其中 1 台正在应用最新设定，1 台插件较旧，没有回报灯光。');
+    assert.equal(exposed.ueDot.value, 'dot-warn');
+
+    // Dataset switched before saving: the old draft must not be written into the new dataset.
+    let puts = 0;
+    exposed.draft.preset = 'night';
+    runtime.axios.put = async () => { puts += 1; const e = new Error('409'); e.response = { status: 409, data: { error: 'project changed' } }; throw e; };
+    runtime.axios.get = async () => ({ data: { ...environment, project_id: 'p2', revision: 0,
+        lighting: { preset: 'level_default', adjustments: {} } } });
+    await exposed.save();
+    assert.equal(puts, 1, 'no automatic retry');
+    assert.equal(exposed.state.projectId, 'p2');
+    assert.equal(exposed.draft.preset, 'level_default', 'draft replaced by the new dataset');
+    assert.equal(exposed.dirty.value, false);
     scope.stop();
-    console.log('PASS: environment menu entries, feature whitelist, template compiles, multi-UE summary wording, per-preset adjustments, dirty tracking');
+    console.log('PASS: environment menu entries, feature whitelist, template compiles, multi-UE summary wording, per-preset adjustments, dirty tracking, summary consistency, dataset switch on save');
 })().catch(error => { console.error(error); process.exit(1); });

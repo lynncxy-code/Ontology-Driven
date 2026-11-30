@@ -373,23 +373,32 @@ flowchart LR
 | — | 候选插件：Ultra Dynamic Sky / Ultra Dynamic Weather **9.x 官方英文版**（Fab）。不用第三方翻译的"中文版"，也不用 8.x。授权和购买由产品负责 |
 | — | 设置方式和全局灯光一样：网页设定，Tab「环境」页签临时切换、不保存 |
 
-### 4.2 第一步：技术验证（产品买好插件后开始，1–2 天）
-要回答的问题，结论写进本节后再开发：
-1. UDW 能不能脱离 UDS 的天空和太阳单独使用，**只负责雨雪和云，不碰关卡的太阳、天空、雾**（2.2）？如果不能，有什么折中办法？
-2. 室内遮挡：雨雪不进房间的效果；需要美术在每个房间摆遮挡体积的工作量。
-3. 在 Windows + 5090 上的帧率；Linux 能不能跑。
-4. 雨雪粒子能不能每帧跟随当前镜头的位置。
+### 4.2 第一步：技术验证（已完成，2026-11-30 基于 UDS 9.6 UE 5.6 实测）
+实测结论如下：
+1. **UDW 能不能脱离 UDS 的天空和太阳单独使用，不碰关卡的太阳、天空、雾（2.2）？**
+   - `Ultra_Dynamic_Weather` 蓝图本身**不能**脱离 `Ultra_Dynamic_Sky` 运行（官方 README 说明无 UDS 无法运行；实测在 `BlankSite` 单独生成 UDW 后 `UltraDynamicSky=None`、`Rain Particles=None`，且 UDW 强依赖 `MetasoundEngine`、UDS 强依赖 `Water` 插件并会覆盖关卡太阳/天光/大气/雾/曝光，违背 2.2）。
+   - **已落地的零妥协方案**：适配插件 `OntoTwinWeather_UDS` 不生成 UDS/UDW 整体蓝图，而是**直接加载并驱动 UDS 9.6 官方自带的底层 Niagara 雨雪粒子系统**（`/Game/UltraDynamicSky/Particles/Rain`、`Snow`）与 **官方体积云材质/参数集**（`Volumetric_Clouds_default` + `UDS_VolumetricClouds_MPC` + `UDW_WeatherParticle_Parameters` + `UltraDynamicWeather_Parameters`），严格按 UDW 9.6 公式控制生成率、关闭积水/积雪贴花/风/雷电/声音（E1），并向 `UOntoTwinEnvironmentComponent` 返回光影修正系数统一合成。只依赖 UE 自带 `Niagara`（平台插件已启用），**完全不触碰关卡原有太阳、天光、天空、雾和曝光**，切回「晴 + 关卡原样」与原画面逐像素一致。
+2. **室内遮挡：雨雪不进房间的效果；美术工作量。**
+   - UDS 9.6 雨雪粒子内置 `SimpleCollision`（Visibility 通道简单碰撞射线，`CeilingCheckHeight = 8000 cm` = 80 米挑高检查）与 `DistanceFieldCollision`（GPU 全局距离场）两套遮挡。默认启用 `SimpleCollision`：只要屋顶/天花板模型有常规碰撞体，雨雪自动被挡在室外，**美术无需为每个房间手工摆遮挡体积**（仅极少数无碰撞顶棚才可选摆 `UDS_Occlusion_Volume`）。在 `Factory` 室内厂房实测大雨、大雪均零穿透。
+3. **在 Windows + 5090 上的帧率；Linux 能不能跑。**
+   - Windows + RTX 5090、2560×1440 实测（UE 5.6 D3D12，Lumen，中位帧率/GPU 耗时）：
+     - `BlankSite`（室外）：晴 329.9 FPS（1.93 ms）→ 大阴（体积云）366.8 FPS（2.11 ms）→ 大雾 374.8 FPS（2.06 ms）→ 大雨 318.5 FPS（2.34 ms）→ 大雪 285.4 FPS（2.27 ms）→ 夜间大雨 298.6 FPS（2.34 ms）。
+     - `Factory`（室内 674 模型 + 19 盏阴影面光源）：晴 212.0 FPS（2.89 ms）→ 大雨 203.9 FPS（3.32 ms）→ 大雪 195.3 FPS（3.21 ms）。
+     - 天气开启后的 GPU 额外开销不足 **0.5 ms**，远超 ≥ 60 FPS 验收线。
+   - **Linux + Vulkan SM5**：适配插件只使用标准 `Niagara` + `SimpleCollision` CPU 射线（不依赖光线追踪或距离场）+ 标准 `UVolumetricCloudComponent`，无 Windows 专用 API，不依赖 Metasound/Water，可在 Linux Vulkan SM5 编译运行。
+4. **雨雪粒子能不能每帧跟随当前镜头的位置。**
+   - **可以**。UDS 9.6 的 `Rain` / `Snow` Niagara 系统原生暴露 `User.Override Camera Transform`、`User.Custom Camera Position`、`User.Custom Camera Forward`。适配插件的 `AOntoTwinUDSWeatherActor` 每帧在 `TG_PostUpdateWork` 从 `PlayerCameraManager` 读取当前镜头位置与朝向并同步至 Niagara，默认镜头、上帝视角、F7 漫游与 F10 编辑镜头切换均无缝跟随。
 
 ### 4.3 结构
 - 平台插件 `OntoTwinSync` 里定义接口 `IOntoTwinWeatherProvider`（UE 的模块化功能 Modular Feature，参照现有的 `IOntoTwinPresentationExecutor`）：
   | 方法 | 说明 |
   |---|---|
-  | `IsAvailable(const UWorld*)` | 按地图判断能不能开天气。装了插件不代表每张地图都允许，比如封闭展厅可以禁用 |
-  | `Apply(UWorld*, Type, Intensity)` → 天气光影修正 | 只负责雨雪粒子和云层；返回一组修正值（阳光强度系数、天光强度系数、附加雾浓度等）交给环境组件合成，**不直接改关卡的太阳、天光、雾** |
-  | `Clear(UWorld*)` | 清除自己生成的所有东西；关卡结束时也要调用 |
+  | `IsAvailable(const UWorld*)` | 按地图判断能不能开天气。装了插件不代表每张地图都允许，比如封闭展厅可在工程设置 `OntoTwin 天气 (UDS)` 的「禁用天气的地图」里禁用 |
+  | `Apply(UWorld*, Type, Intensity)` → 天气光影修正 | 只负责雨雪粒子和云层；返回一组修正值（阳光强度系数、天光强度系数、附加雾浓度等）交给环境组件合成，**不直接改关卡的太阳、天光、雾**；若关卡原本没有雾对象，环境组件按需挂载临时雾组件并在切回「晴」时关闭 |
+  | `Clear(UWorld*)` | 清除自己生成的所有东西并复原 UDS 参数集；关卡结束时也要调用 |
 - **跟随镜头**：运行时会在默认镜头、上帝视角、漫游人物、F10 编辑镜头 4 套之间切换。雨雪不能绑在某一个角色身上，适配插件要**每帧跟随 `PlayerCameraManager` 的当前镜头位置**。
-- 适配插件 `OntoTwinWeather_UDS`（独立插件，依赖 UDS/UDW）实现这个接口。平台插件**不依赖**任何第三方天气插件。
-- **启用规则**：`OntoTwinWeather_UDS.uplugin` 声明依赖 UDS。没装 UDS 的工程**不能启用**这个适配插件，否则 UE 一启动就报缺少插件并退出。交付说明里要写明：只在已放入 UDS 的工程里勾选启用。
+- 适配插件 `OntoTwinWeather_UDS`（独立插件，位于 `01-source/ue_project/Plugins/OntoTwinWeather_UDS/`，默认 `EnabledByDefault: false`）实现这个接口。平台插件**不依赖**任何第三方天气插件。
+- **启用规则**：UDS 9.x 属于素材包（放在工程 `Content/UltraDynamicSky/` 下）而非代码插件，因此 `OntoTwinWeather_UDS.uplugin` 声明依赖 `OntoTwinSync` 与 `Niagara`，默认不启用；只在已放入 UDS 9.x 素材包的工程里勾选启用。即使在未放 UDS 的工程里误启用，启动时也会通过资源存在性检查安全降级（`IsAvailable()` 返回 `false`，天气显示灰色且不崩溃）。交付说明见插件 `README.md`。
 - 心跳回报 `weather_available`（按当前地图）；为假时，网页和 Tab 面板的天气选项显示灰色。
 - 存放：`scene_interactions.environment.weather = {type, intensity}`。`type` 可选 `clear` / `overcast` / `fog` / `rain` / `snow`；`intensity` 可选 `light` / `medium` / `heavy`。
 

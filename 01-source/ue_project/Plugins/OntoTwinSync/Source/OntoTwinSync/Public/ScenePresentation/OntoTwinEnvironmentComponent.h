@@ -4,6 +4,7 @@
 #include "Components/ActorComponent.h"
 #include "Dom/JsonObject.h"
 #include "ScenePresentation/OntoTwinEnvironmentPresetAsset.h"
+#include "ScenePresentation/OntoTwinWeatherProvider.h"
 #include "OntoTwinEnvironmentComponent.generated.h"
 
 class UDirectionalLightComponent;
@@ -32,28 +33,14 @@ struct ONTOTWINSYNC_API FOntoTwinLightingSettings
 };
 
 /**
- * Weather light correction (NEW-17). The weather adapter never writes the
- * level's sun/sky/fog itself; it hands this to the environment component.
- */
-struct ONTOTWINSYNC_API FOntoTwinWeatherLightingModifier
-{
-    float SunIntensityScale = 1.0f;
-    float SkyLightIntensityScale = 1.0f;
-    float FogDensityAdd = 0.0f;
-
-    bool IsIdentity() const
-    {
-        return FMath::IsNearlyEqual(SunIntensityScale, 1.0f)
-            && FMath::IsNearlyEqual(SkyLightIntensityScale, 1.0f)
-            && FMath::IsNearlyZero(FogDensityAdd);
-    }
-};
-
-/**
  * 4.7 NEW-15 global lighting. The only object allowed to write the level's sun,
  * sky light, sky, fog and exposure (single composition pipeline, PRD 2.2):
  *
  *   level snapshot -> lighting preset -> 3 parameters -> weather modifier
+ *
+ * NEW-17: also owns the weather request (web value or Tab temporary switch) and
+ * drives the registered IOntoTwinWeatherProvider, whose light correction comes
+ * back through the same pipeline.
  *
  * Every change recomputes the final values from the snapshot in one pass, so
  * returning to "clear + level default" always restores the level exactly.
@@ -75,8 +62,38 @@ public:
     /** Tab panel: drop the temporary preset and return to the web settings. */
     void RestoreWebSettings();
 
-    /** NEW-17 entry point for the weather correction. */
+    /** Folds a weather light correction into the pipeline (normally set by the weather provider). */
     void SetWeatherModifier(const FOntoTwinWeatherLightingModifier& Modifier);
+
+    // ---- NEW-17 weather ------------------------------------------------
+
+    /** Tab panel: switch the weather for this run only (not saved). Ignored while unavailable. */
+    void SetTemporaryWeather(const FOntoTwinWeatherSettings& Settings);
+
+    /** Tab panel: drop the temporary weather and return to the web settings. */
+    void RestoreWebWeather();
+
+    /** True when a registered weather provider allows weather on this map. */
+    bool IsWeatherAvailable() const;
+    FOntoTwinWeatherSettings GetEffectiveWeather() const;
+    FOntoTwinWeatherSettings GetWebWeather() const { return WebWeather; }
+    bool IsWeatherTemporary() const { return bWeatherTemporary; }
+    bool HasWebWeather() const { return bHasWebWeather; }
+    FOntoTwinWeatherLightingModifier GetWeatherModifier() const { return Weather; }
+
+    static FString WeatherTypeId(EOntoTwinWeatherType Type);
+    static FString WeatherTypeLabel(EOntoTwinWeatherType Type);
+    static FString WeatherIntensityId(EOntoTwinWeatherIntensity Intensity);
+    static FString WeatherIntensityLabel(EOntoTwinWeatherIntensity Intensity);
+    static bool ParseWeatherTypeId(const FString& Id, EOntoTwinWeatherType& OutType);
+    static bool ParseWeatherIntensityId(const FString& Id, EOntoTwinWeatherIntensity& OutIntensity);
+    static const TArray<EOntoTwinWeatherType>& AllWeatherTypes();
+    static const TArray<EOntoTwinWeatherIntensity>& AllWeatherIntensities();
+    /** "雨 · 大", or "晴" for clear weather. */
+    static FString WeatherLabel(const FOntoTwinWeatherSettings& Settings);
+
+    /** Re-evaluates the provider and re-applies the effective weather. */
+    void RefreshWeather(const TCHAR* Reason);
 
     /** `environment` block of the 2 s heartbeat. */
     TSharedRef<FJsonObject> BuildHeartbeatStatus() const;
@@ -102,6 +119,7 @@ public:
     void CaptureLevelSnapshot();
     void Recompose(const TCHAR* Reason);
     UPostProcessComponent* GetPostProcessComponent() const { return PostProcess; }
+    UExponentialHeightFogComponent* GetWeatherFogComponent() const { return WeatherFog; }
 
 protected:
     virtual void BeginPlay() override;
@@ -139,6 +157,11 @@ private:
     UPROPERTY(Transient)
     TObjectPtr<UPostProcessComponent> PostProcess = nullptr;
 
+    // On-demand height fog used only when the level has no artist-placed fog
+    // and weather requests FogDensityAdd > 0 (e.g. Fog weather in fogless maps).
+    UPROPERTY(Transient)
+    TObjectPtr<UExponentialHeightFogComponent> WeatherFog = nullptr;
+
     UPROPERTY(Transient)
     TObjectPtr<const UOntoTwinEnvironmentPresetAsset> Presets = nullptr;
 
@@ -167,7 +190,26 @@ private:
     EOntoTwinLightingPreset TemporaryPreset = EOntoTwinLightingPreset::LevelDefault;
     FOntoTwinWeatherLightingModifier Weather;
 
+    FOntoTwinWeatherSettings WebWeather;
+    bool bHasWebWeather = false;
+    bool bWeatherTemporary = false;
+    FOntoTwinWeatherSettings TemporaryWeather;
+    // The provider that currently has weather in this world (to Clear it later).
+    // Only compared against the live modular feature list, never dereferenced blindly.
+    IOntoTwinWeatherProvider* AppliedWeatherProvider = nullptr;
+    FOntoTwinWeatherSettings AppliedWeather;
+    FDelegateHandle WeatherProviderRegisteredHandle;
+    FDelegateHandle WeatherProviderUnregisteredHandle;
+
+    IOntoTwinWeatherProvider* FindWeatherProvider() const;
+    bool IsRegisteredWeatherProvider(const IOntoTwinWeatherProvider* Provider) const;
+    void ClearAppliedWeather();
+    void ApplyWeatherProjection(const TSharedPtr<FJsonObject>& Environment);
+    void OnWeatherProviderRegistered(const FName& Type, IModularFeature* Feature);
+    void OnWeatherProviderUnregistered(const FName& Type, IModularFeature* Feature);
+
     void EnsurePostProcessComponent();
+    void EnsureWeatherFogComponent();
     void CaptureSkySphere();
     void RestoreLevel();
 };

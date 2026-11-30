@@ -2,6 +2,7 @@
 #include "Misc/AutomationTest.h"
 #include "ScenePresentation/OntoTwinEnvironmentComponent.h"
 #include "ScenePresentation/OntoTwinRuntimeSessionSubsystem.h"
+#include "ScenePresentation/OntoTwinWeatherProvider.h"
 
 #include "Components/DirectionalLightComponent.h"
 #include "Components/ExponentialHeightFogComponent.h"
@@ -11,7 +12,10 @@
 #include "Engine/ExponentialHeightFog.h"
 #include "Engine/SkyLight.h"
 #include "Engine/World.h"
+#include "Features/IModularFeatures.h"
 #include "GameFramework/Actor.h"
+
+#include <limits>
 
 namespace
 {
@@ -250,6 +254,304 @@ bool FOntoTwinEnvironmentPerPresetTest::RunTest(const FString& Parameters)
     TestFalse(TEXT("Editing showcase on the web cancels the temporary state"), Env->IsTemporary());
     TestTrue(TEXT("Showcase keeps the new web value"),
         FMath::IsNearlyEqual(Env->GetWebAdjustment(EOntoTwinLightingPreset::Showcase).ExposureBias, 1.0f, 0.001f));
+    return true;
+}
+
+
+// ---- NEW-17 weather --------------------------------------------------------
+
+namespace
+{
+/** Suspends any already-registered weather providers (e.g. OntoTwinWeather_UDS) for unit test isolation. */
+struct FScopedSuspendOtherWeatherProviders
+{
+    TArray<IOntoTwinWeatherProvider*> Suspended;
+
+    FScopedSuspendOtherWeatherProviders()
+    {
+        IModularFeatures& Features = IModularFeatures::Get();
+        const FName FeatureName = IOntoTwinWeatherProvider::GetModularFeatureName();
+        Suspended = Features.GetModularFeatureImplementations<IOntoTwinWeatherProvider>(FeatureName);
+        for (IOntoTwinWeatherProvider* Provider : Suspended)
+        {
+            if (Provider)
+            {
+                Features.UnregisterModularFeature(FeatureName, Provider);
+            }
+        }
+    }
+
+    ~FScopedSuspendOtherWeatherProviders()
+    {
+        IModularFeatures& Features = IModularFeatures::Get();
+        const FName FeatureName = IOntoTwinWeatherProvider::GetModularFeatureName();
+        for (IOntoTwinWeatherProvider* Provider : Suspended)
+        {
+            if (Provider)
+            {
+                Features.RegisterModularFeature(FeatureName, Provider);
+            }
+        }
+    }
+};
+
+/** Test-only provider: no particles, a fixed light correction, counts the calls. */
+class FFakeWeatherProvider : public IOntoTwinWeatherProvider
+{
+public:
+    bool bAvailable = true;
+    int32 Applies = 0;
+    int32 Clears = 0;
+    EOntoTwinWeatherType LastType = EOntoTwinWeatherType::Clear;
+    EOntoTwinWeatherIntensity LastIntensity = EOntoTwinWeatherIntensity::Medium;
+
+    FFakeWeatherProvider()
+    {
+        IModularFeatures::Get().RegisterModularFeature(GetModularFeatureName(), this);
+    }
+    virtual ~FFakeWeatherProvider()
+    {
+        Unregister();
+    }
+    void Unregister()
+    {
+        IModularFeatures::Get().UnregisterModularFeature(GetModularFeatureName(), this);
+    }
+
+    virtual FString GetWeatherProviderId() const override { return TEXT("fake"); }
+    virtual int32 GetWeatherProviderPriority() const override { return 1000; }
+    virtual bool IsAvailable(const UWorld* World) const override { return bAvailable && World; }
+    virtual FOntoTwinWeatherLightingModifier Apply(
+        UWorld* World, const EOntoTwinWeatherType Type, const EOntoTwinWeatherIntensity Intensity) override
+    {
+        ++Applies;
+        LastType = Type;
+        LastIntensity = Intensity;
+        FOntoTwinWeatherLightingModifier Modifier;
+        Modifier.SunIntensityScale = 0.4f;
+        Modifier.SkyLightIntensityScale = 0.6f;
+        Modifier.FogDensityAdd = Intensity == EOntoTwinWeatherIntensity::Heavy ? 0.08f : 0.02f;
+        return Modifier;
+    }
+    virtual void Clear(UWorld* World) override { ++Clears; }
+};
+
+TSharedPtr<FJsonObject> WithWeather(const TSharedPtr<FJsonObject>& Environment, const TCHAR* Type, const TCHAR* Intensity)
+{
+    const TSharedPtr<FJsonObject> Weather = MakeShared<FJsonObject>();
+    Weather->SetStringField(TEXT("type"), Type);
+    Weather->SetStringField(TEXT("intensity"), Intensity);
+    Environment->SetObjectField(TEXT("weather"), Weather);
+    return Environment;
+}
+
+FOntoTwinWeatherSettings WeatherOf(const EOntoTwinWeatherType Type, const EOntoTwinWeatherIntensity Intensity)
+{
+    FOntoTwinWeatherSettings Settings;
+    Settings.Type = Type;
+    Settings.Intensity = Intensity;
+    return Settings;
+}
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FOntoTwinWeatherWithoutProviderTest,
+    "OntoTwin.Weather.NoProviderIsGrayAndHarmless",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FOntoTwinWeatherWithoutProviderTest::RunTest(const FString& Parameters)
+{
+    FScopedSuspendOtherWeatherProviders IsolateProviders;
+    FEnvironmentTestWorld Test(EComponentMobility::Movable, true);
+    UOntoTwinEnvironmentComponent* Env = Test.Environment;
+    const float SunIntensity = Test.Sun->Intensity;
+    const float FogDensity = Test.Fog->FogDensity;
+
+    TestFalse(TEXT("No provider: weather unavailable"), Env->IsWeatherAvailable());
+    Env->ApplyRuntimeProjection(WithWeather(Projection(1, TEXT("night")), TEXT("rain"), TEXT("heavy")));
+    TestEqual(TEXT("Lighting still follows the web"), Env->GetEffectivePreset(), EOntoTwinLightingPreset::Night);
+    TestTrue(TEXT("Web weather is remembered"), Env->HasWebWeather()
+        && Env->GetWebWeather() == WeatherOf(EOntoTwinWeatherType::Rain, EOntoTwinWeatherIntensity::Heavy));
+    TestTrue(TEXT("No light correction without a provider"), Env->GetWeatherModifier().IsIdentity());
+    Env->SetTemporaryWeather(WeatherOf(EOntoTwinWeatherType::Snow, EOntoTwinWeatherIntensity::Light));
+    TestFalse(TEXT("Temporary weather is ignored while unavailable"), Env->IsWeatherTemporary());
+
+    const TSharedRef<FJsonObject> Status = Env->BuildHeartbeatStatus();
+    TestFalse(TEXT("Heartbeat: weather unavailable"), Status->GetBoolField(TEXT("weather_available")));
+    TestEqual(TEXT("Heartbeat: nothing shown"), Status->GetStringField(TEXT("weather_type")), FString(TEXT("clear")));
+
+    Env->ApplyRuntimeProjection(WithWeather(Projection(2, TEXT("level_default")), TEXT("clear"), TEXT("medium")));
+    TestEqual(TEXT("Sun back to the level"), Test.Sun->Intensity, SunIntensity);
+    TestEqual(TEXT("Fog back to the level"), Test.Fog->FogDensity, FogDensity);
+    return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FOntoTwinWeatherPipelineTest,
+    "OntoTwin.Weather.ModifierJoinsTheLightingPipeline",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FOntoTwinWeatherPipelineTest::RunTest(const FString& Parameters)
+{
+    FScopedSuspendOtherWeatherProviders IsolateProviders;
+    FEnvironmentTestWorld Test(EComponentMobility::Movable, true);
+    UOntoTwinEnvironmentComponent* Env = Test.Environment;
+    const float SunIntensity = Test.Sun->Intensity;
+    const FColor SunColor = Test.Sun->LightColor;
+    const FRotator SunRotation = Test.Sun->GetComponentRotation();
+    const float SkyIntensity = Test.Sky->Intensity;
+    const float FogDensity = Test.Fog->FogDensity;
+    FFakeWeatherProvider Provider;
+
+    TestTrue(TEXT("Provider registered: weather available"), Env->IsWeatherAvailable());
+    Env->ApplyRuntimeProjection(WithWeather(Projection(1, TEXT("level_default")), TEXT("rain"), TEXT("heavy")));
+    TestEqual(TEXT("Provider applied once"), Provider.Applies, 1);
+    TestTrue(TEXT("Provider got rain/heavy"), Provider.LastType == EOntoTwinWeatherType::Rain
+        && Provider.LastIntensity == EOntoTwinWeatherIntensity::Heavy);
+    TestTrue(TEXT("Rain dims the sun"), FMath::IsNearlyEqual(Test.Sun->Intensity, SunIntensity * 0.4f, 0.001f));
+    TestTrue(TEXT("Rain dims the sky light"), FMath::IsNearlyEqual(Test.Sky->Intensity, SkyIntensity * 0.6f, 0.001f));
+    TestTrue(TEXT("Rain adds fog"), FMath::IsNearlyEqual(Test.Fog->FogDensity, FogDensity + 0.08f, 0.0001f));
+    const TSharedRef<FJsonObject> Status = Env->BuildHeartbeatStatus();
+    TestTrue(TEXT("Heartbeat: weather available"), Status->GetBoolField(TEXT("weather_available")));
+    TestEqual(TEXT("Heartbeat: rain"), Status->GetStringField(TEXT("weather_type")), FString(TEXT("rain")));
+    TestEqual(TEXT("Heartbeat: heavy"), Status->GetStringField(TEXT("weather_intensity")), FString(TEXT("heavy")));
+
+    // Unrelated web change (lighting only): the weather is not applied again.
+    Env->ApplyRuntimeProjection(WithWeather(Projection(2, TEXT("night")), TEXT("rain"), TEXT("heavy")));
+    TestEqual(TEXT("Same weather is not re-applied"), Provider.Applies, 1);
+    TestTrue(TEXT("Weather stacks on the preset"), Test.Sun->Intensity < SunIntensity * 0.4f * 0.5f);
+
+    // Back to "clear + level default": exactly the level again.
+    Env->ApplyRuntimeProjection(WithWeather(Projection(3, TEXT("level_default")), TEXT("clear"), TEXT("heavy")));
+    TestEqual(TEXT("Provider cleared"), Provider.Clears, 1);
+    TestTrue(TEXT("Modifier back to identity"), Env->GetWeatherModifier().IsIdentity());
+    TestEqual(TEXT("Sun intensity restored"), Test.Sun->Intensity, SunIntensity);
+    TestTrue(TEXT("Sun colour restored"), Test.Sun->LightColor == SunColor);
+    TestTrue(TEXT("Sun rotation restored"), Test.Sun->GetComponentRotation().Equals(SunRotation, 0.01f));
+    TestEqual(TEXT("Sky light restored"), Test.Sky->Intensity, SkyIntensity);
+    TestEqual(TEXT("Fog restored"), Test.Fog->FogDensity, FogDensity);
+    TestFalse(TEXT("Post process off"), Env->GetPostProcessComponent()->bEnabled != 0);
+
+    // A map that does not allow weather: shown gray, the weather is removed.
+    Env->ApplyRuntimeProjection(WithWeather(Projection(4, TEXT("level_default")), TEXT("snow"), TEXT("light")));
+    TestEqual(TEXT("Snow applied"), Provider.Applies, 2);
+    Provider.bAvailable = false;
+    Env->RefreshWeather(TEXT("test_map_disallows"));
+    TestFalse(TEXT("Unavailable on this map"), Env->IsWeatherAvailable());
+    TestEqual(TEXT("Snow cleared"), Provider.Clears, 2);
+    TestEqual(TEXT("Sun restored when weather goes away"), Test.Sun->Intensity, SunIntensity);
+    Provider.bAvailable = true;
+
+    // The adapter plugin goes away while it is raining.
+    Env->RefreshWeather(TEXT("test_map_allows"));
+    TestEqual(TEXT("Snow applied again"), Provider.Applies, 3);
+    Provider.Unregister();
+    TestFalse(TEXT("Unregistered: unavailable"), Env->IsWeatherAvailable());
+    TestEqual(TEXT("Sun restored after unregister"), Test.Sun->Intensity, SunIntensity);
+    TestEqual(TEXT("Fog restored after unregister"), Test.Fog->FogDensity, FogDensity);
+    return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FOntoTwinWeatherTemporaryTest,
+    "OntoTwin.Weather.TemporaryRulesMatchLighting",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FOntoTwinWeatherTemporaryTest::RunTest(const FString& Parameters)
+{
+    FScopedSuspendOtherWeatherProviders IsolateProviders;
+    FEnvironmentTestWorld Test(EComponentMobility::Movable, true);
+    UOntoTwinEnvironmentComponent* Env = Test.Environment;
+    FFakeWeatherProvider Provider;
+
+    // Unbound level: temporary weather works without web settings.
+    Env->SetTemporaryWeather(WeatherOf(EOntoTwinWeatherType::Fog, EOntoTwinWeatherIntensity::Medium));
+    TestTrue(TEXT("Temporary without web"), Env->IsWeatherTemporary());
+    Env->RestoreWebWeather();
+    TestTrue(TEXT("Restore without web returns to clear"), Env->GetEffectiveWeather().Type == EOntoTwinWeatherType::Clear);
+
+    Env->ApplyRuntimeProjection(WithWeather(Projection(5, TEXT("level_default")), TEXT("clear"), TEXT("medium")));
+    Env->SetTemporaryWeather(WeatherOf(EOntoTwinWeatherType::Snow, EOntoTwinWeatherIntensity::Heavy));
+    Env->SetTemporaryPreset(EOntoTwinLightingPreset::Night);
+    // Same content, new revision (a roaming-route edit elsewhere).
+    Env->ApplyRuntimeProjection(WithWeather(Projection(9, TEXT("level_default")), TEXT("clear"), TEXT("medium")));
+    TestTrue(TEXT("Unrelated edits keep the temporary weather"), Env->IsWeatherTemporary());
+    TestTrue(TEXT("Still snowing"), Env->GetEffectiveWeather() == WeatherOf(EOntoTwinWeatherType::Snow, EOntoTwinWeatherIntensity::Heavy));
+    TestTrue(TEXT("Heartbeat: weather temporary"), Env->BuildHeartbeatStatus()->GetBoolField(TEXT("weather_temporary")));
+
+    // A lighting change on the web ends the temporary lighting only.
+    Env->ApplyRuntimeProjection(WithWeather(Projection(10, TEXT("dusk")), TEXT("clear"), TEXT("medium")));
+    TestFalse(TEXT("Lighting temporary cancelled"), Env->IsTemporary());
+    TestTrue(TEXT("Weather temporary kept"), Env->IsWeatherTemporary());
+
+    // A weather change on the web ends the temporary weather.
+    Env->ApplyRuntimeProjection(WithWeather(Projection(11, TEXT("dusk")), TEXT("rain"), TEXT("light")));
+    TestFalse(TEXT("Weather temporary cancelled"), Env->IsWeatherTemporary());
+    TestTrue(TEXT("Now the web rain"), Env->GetEffectiveWeather() == WeatherOf(EOntoTwinWeatherType::Rain, EOntoTwinWeatherIntensity::Light));
+
+    // Changing only the strength is a new weather for the provider.
+    const int32 Before = Provider.Applies;
+    Env->SetTemporaryWeather(WeatherOf(EOntoTwinWeatherType::Rain, EOntoTwinWeatherIntensity::Heavy));
+    TestEqual(TEXT("Strength change re-applies"), Provider.Applies, Before + 1);
+    Env->SetTemporaryWeather(WeatherOf(EOntoTwinWeatherType::Rain, EOntoTwinWeatherIntensity::Light));
+    TestFalse(TEXT("Choosing the web weather ends the temporary state"), Env->IsWeatherTemporary());
+
+    // Saving clear with a different stored intensity does not cancel temporary weather.
+    Env->ApplyRuntimeProjection(WithWeather(Projection(12, TEXT("level_default")), TEXT("clear"), TEXT("medium")));
+    Env->SetTemporaryWeather(WeatherOf(EOntoTwinWeatherType::Fog, EOntoTwinWeatherIntensity::Heavy));
+    Env->ApplyRuntimeProjection(WithWeather(Projection(13, TEXT("level_default")), TEXT("clear"), TEXT("light")));
+    TestTrue(TEXT("Clear intensity change keeps temporary weather"), Env->IsWeatherTemporary());
+
+    // If the provider stops allowing this map, heartbeat stops reporting weather_temporary.
+    Provider.bAvailable = false;
+    TestFalse(TEXT("Unavailable map clears heartbeat weather_temporary"),
+        Env->BuildHeartbeatStatus()->GetBoolField(TEXT("weather_temporary")));
+    Provider.bAvailable = true;
+
+    // A fogless map still renders weather fog on demand and hides it on Clear.
+    FEnvironmentTestWorld Fogless(EComponentMobility::Movable, false);
+    Fogless.Environment->ApplyRuntimeProjection(WithWeather(Projection(1, TEXT("level_default")), TEXT("fog"), TEXT("heavy")));
+    TestTrue(TEXT("Fogless map spawns visible WeatherFog for FogDensityAdd"),
+        Fogless.Environment->GetWeatherFogComponent() != nullptr
+        && Fogless.Environment->GetWeatherFogComponent()->IsVisible()
+        && FMath::IsNearlyEqual(Fogless.Environment->GetWeatherFogComponent()->FogDensity, 0.08f, 0.0001f));
+    Fogless.Environment->ApplyRuntimeProjection(WithWeather(Projection(2, TEXT("level_default")), TEXT("clear"), TEXT("medium")));
+    TestTrue(TEXT("Clear hides WeatherFog on fogless map"),
+        Fogless.Environment->GetWeatherFogComponent() != nullptr
+        && !Fogless.Environment->GetWeatherFogComponent()->IsVisible());
+    return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FOntoTwinWeatherIdTest,
+    "OntoTwin.Weather.IdsMatchBackend",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FOntoTwinWeatherIdTest::RunTest(const FString& Parameters)
+{
+    // Must equal WEATHER_TYPES / WEATHER_INTENSITIES in backend/scene_presentation/validators.py.
+    TArray<FString> Types;
+    for (const EOntoTwinWeatherType Type : UOntoTwinEnvironmentComponent::AllWeatherTypes())
+    {
+        Types.Add(UOntoTwinEnvironmentComponent::WeatherTypeId(Type));
+        EOntoTwinWeatherType Parsed;
+        TestTrue(TEXT("Type id parses back"), UOntoTwinEnvironmentComponent::ParseWeatherTypeId(Types.Last(), Parsed) && Parsed == Type);
+    }
+    TestEqual(TEXT("Weather type ids"), Types,
+        TArray<FString>{TEXT("clear"), TEXT("overcast"), TEXT("fog"), TEXT("rain"), TEXT("snow")});
+    TArray<FString> Intensities;
+    for (const EOntoTwinWeatherIntensity Intensity : UOntoTwinEnvironmentComponent::AllWeatherIntensities())
+    {
+        Intensities.Add(UOntoTwinEnvironmentComponent::WeatherIntensityId(Intensity));
+    }
+    TestEqual(TEXT("Weather intensity ids"), Intensities, TArray<FString>{TEXT("light"), TEXT("medium"), TEXT("heavy")});
+    TestEqual(TEXT("Label"), UOntoTwinEnvironmentComponent::WeatherLabel(
+        WeatherOf(EOntoTwinWeatherType::Rain, EOntoTwinWeatherIntensity::Heavy)), FString(TEXT("雨 · 大")));
+    TestEqual(TEXT("Clear has no strength"), UOntoTwinEnvironmentComponent::WeatherLabel(
+        WeatherOf(EOntoTwinWeatherType::Clear, EOntoTwinWeatherIntensity::Heavy)), FString(TEXT("晴")));
+    FOntoTwinWeatherLightingModifier Wild;
+    Wild.SunIntensityScale = 9.0f;
+    Wild.SkyLightIntensityScale = -1.0f;
+    Wild.FogDensityAdd = std::numeric_limits<float>::quiet_NaN();
+    const FOntoTwinWeatherLightingModifier Safe = Wild.Clamped();
+    TestTrue(TEXT("Provider values are clamped"), Safe.SunIntensityScale == 1.5f
+        && Safe.SkyLightIntensityScale == 0.0f && Safe.FogDensityAdd == 0.0f);
     return true;
 }
 

@@ -1,4 +1,4 @@
-"""Validation for scene presentation settings (4.7 NEW-15 environment lighting).
+"""Validation for scene presentation settings (4.7 NEW-15 lighting, NEW-17 weather).
 
 Stored under ``project.scene_interactions.environment`` with its own revision.
 The web stores only *requested* values; UE reports what it actually applied in
@@ -21,8 +21,23 @@ LIGHTING_PRESET_IDS = tuple(item[0] for item in LIGHTING_PRESETS)
 EXPOSURE_BIAS_RANGE = (-2.0, 2.0)
 COLOR_SHIFT_RANGE = (-1.0, 1.0)
 
-# NEW-17 (weather) will add its section later.
-ENVIRONMENT_SECTIONS = ("lighting", "placed_light_limits")
+WEATHER_TYPES = (
+    ("clear", "晴"),
+    ("overcast", "阴"),
+    ("fog", "雾"),
+    ("rain", "雨"),
+    ("snow", "雪"),
+)
+WEATHER_TYPE_IDS = tuple(item[0] for item in WEATHER_TYPES)
+WEATHER_INTENSITIES = (
+    ("light", "小"),
+    ("medium", "中"),
+    ("heavy", "大"),
+)
+WEATHER_INTENSITY_IDS = tuple(item[0] for item in WEATHER_INTENSITIES)
+WEATHER_FIELDS = ("type", "intensity")
+
+ENVIRONMENT_SECTIONS = ("lighting", "placed_light_limits", "weather")
 # Every lighting preset keeps its own adjustments (product decision 2026-11-29):
 # switching preset on the web shows that preset's values, and UE applies the
 # values of whichever preset is active, including a temporary switch.
@@ -77,10 +92,27 @@ def lighting_with_defaults(stored):
     return lighting
 
 
+def default_weather():
+    # "clear" reproduces the level as-is; the intensity is kept for when the
+    # user switches to a weather type again.
+    return {"type": "clear", "intensity": "medium"}
+
+
+def weather_with_defaults(stored):
+    weather = default_weather()
+    if isinstance(stored, dict):
+        if stored.get("type") in WEATHER_TYPE_IDS:
+            weather["type"] = stored["type"]
+        if stored.get("intensity") in WEATHER_INTENSITY_IDS:
+            weather["intensity"] = stored["intensity"]
+    return weather
+
+
 def environment_with_defaults(raw):
     """Return a complete environment view; never mutates stored data."""
     raw = raw if isinstance(raw, dict) else {}
     lighting = lighting_with_defaults(raw.get("lighting"))
+    weather = weather_with_defaults(raw.get("weather"))
     revision = raw.get("revision")
     if isinstance(revision, bool) or not isinstance(revision, int) or revision < 0:
         revision = 0
@@ -90,6 +122,7 @@ def environment_with_defaults(raw):
         "revision": revision,
         "lighting": lighting,
         "placed_light_limits": limits_with_defaults(raw.get("placed_light_limits")),
+        "weather": weather,
     }
 
 
@@ -166,8 +199,53 @@ def validate_lighting(value, path="environment.lighting"):
     return result
 
 
+def validate_weather(value, path="environment.weather"):
+    errors = []
+    if not isinstance(value, dict):
+        raise EnvironmentValidationError([{"path": path, "message": "必须是对象"}])
+    for key in sorted(set(value) - set(WEATHER_FIELDS)):
+        errors.append({"path": f"{path}.{key}", "message": "未知字段"})
+    for key in WEATHER_FIELDS:
+        if key not in value:
+            errors.append({"path": f"{path}.{key}", "message": "缺少字段"})
+    result = {}
+    if "type" in value:
+        if not isinstance(value["type"], str) or value["type"] not in WEATHER_TYPE_IDS:
+            errors.append({"path": f"{path}.type", "message": "不在可选的天气里"})
+        else:
+            result["type"] = value["type"]
+    if "intensity" in value:
+        if not isinstance(value["intensity"], str) or value["intensity"] not in WEATHER_INTENSITY_IDS:
+            errors.append({"path": f"{path}.intensity", "message": "不在可选的强度里"})
+        else:
+            result["intensity"] = value["intensity"]
+    if errors:
+        raise EnvironmentValidationError(errors)
+    return result
+
+
+def _validate_placed_light_limits(value):
+    from .placed_lights import PlacedLightValidationError, validate_limits
+
+    try:
+        return validate_limits(value)
+    except PlacedLightValidationError as exc:
+        raise EnvironmentValidationError(exc.errors)
+
+
+SECTION_VALIDATORS = {
+    "lighting": validate_lighting,
+    "placed_light_limits": _validate_placed_light_limits,
+    "weather": validate_weather,
+}
+
+
 def validate_environment_update(value):
-    """Validate the sections supplied in one save; unknown sections are rejected."""
+    """Validate the sections supplied in one save; unknown sections are rejected.
+
+    A save may carry any subset of the sections; sections left out keep their
+    stored value.
+    """
     if not isinstance(value, dict) or not value:
         raise EnvironmentValidationError([{"path": "environment", "message": "必须是非空对象"}])
     unknown = sorted(set(value) - set(ENVIRONMENT_SECTIONS))
@@ -175,16 +253,17 @@ def validate_environment_update(value):
         raise EnvironmentValidationError([
             {"path": f"environment.{key}", "message": "未知字段"} for key in unknown
         ])
-    from .placed_lights import PlacedLightValidationError, validate_limits
-
+    errors = []
     result = {}
-    if "lighting" in value:
-        result["lighting"] = validate_lighting(value["lighting"])
-    if "placed_light_limits" in value:
+    for key in ENVIRONMENT_SECTIONS:
+        if key not in value:
+            continue
         try:
-            result["placed_light_limits"] = validate_limits(value["placed_light_limits"])
-        except PlacedLightValidationError as exc:
-            raise EnvironmentValidationError(exc.errors)
+            result[key] = SECTION_VALIDATORS[key](value[key])
+        except EnvironmentValidationError as exc:
+            errors.extend(exc.errors)
+    if errors:
+        raise EnvironmentValidationError(errors)
     return result
 
 
@@ -208,12 +287,26 @@ def validate_environment_status(value):
             errors.append({"path": f"environment.{key}", "message": "未知灯光方案"})
         else:
             result[key] = preset
-    for key in ("temporary", "baked_lighting"):
+    for key in ("temporary", "baked_lighting", "weather_temporary"):
         flag = value.get(key, False)
         if not isinstance(flag, bool):
             errors.append({"path": f"environment.{key}", "message": "必须是布尔值"})
         else:
             result[key] = flag
+    # NEW-17: absent means the UE plugin predates weather (unknown), not "no plugin".
+    if value.get("weather_available") is not None:
+        if not isinstance(value["weather_available"], bool):
+            errors.append({"path": "environment.weather_available", "message": "必须是布尔值或 null"})
+        else:
+            result["weather_available"] = value["weather_available"]
+    for key, allowed in (("weather_type", WEATHER_TYPE_IDS), ("weather_intensity", WEATHER_INTENSITY_IDS)):
+        item = value.get(key)
+        if item is None:
+            continue
+        if not isinstance(item, str) or item not in allowed:
+            errors.append({"path": f"environment.{key}", "message": "未知天气取值"})
+        else:
+            result[key] = item
     revision = value.get("environment_revision")
     if revision is not None:
         if isinstance(revision, bool) or not isinstance(revision, int) or revision < 0:

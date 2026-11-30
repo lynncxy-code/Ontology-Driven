@@ -1802,6 +1802,74 @@ void UOntoTwinRuntimeDockWidget::BuildEnvironmentPanel()
         TEXT("灯光含烘焙，部分效果不生效"), 9.0f, false, FOntoTwinGlassTheme::MutedText());
     LightingBakedHint->SetVisibility(ESlateVisibility::Collapsed);
     Panel->AddChildToVerticalBox(LightingBakedHint);
+
+    // NEW-17 weather: same temporary-switch rules as the lighting.
+    UHorizontalBox* WeatherRow = WidgetTree->ConstructWidget<UHorizontalBox>(
+        UHorizontalBox::StaticClass(), TEXT("RuntimeDockWeatherRow"));
+    WeatherRow->SetVisibility(ESlateVisibility::SelfHitTestInvisible);
+    UTextBlock* WeatherLabel = MakeText(NAME_None, TEXT("天气："),
+        DockBodyFontSize, false, FOntoTwinGlassTheme::SecondaryText());
+    UHorizontalBoxSlot* WeatherLabelSlot = WeatherRow->AddChildToHorizontalBox(WeatherLabel);
+    WeatherLabelSlot->SetVerticalAlignment(VAlign_Center);
+    WeatherLabelSlot->SetPadding(FMargin(0.0f, 0.0f, 8.0f, 0.0f));
+    WeatherTypeButtons.Reset();
+    for (const EOntoTwinWeatherType Type : UOntoTwinEnvironmentComponent::AllWeatherTypes())
+    {
+        UOntoTwinRuntimeDockButton* Button = MakeButton(
+            NAME_None, UOntoTwinEnvironmentComponent::WeatherTypeLabel(Type),
+            EOntoTwinRuntimeDockAction::SelectWeatherType,
+            UOntoTwinEnvironmentComponent::WeatherTypeId(Type), INDEX_NONE, true);
+        Button->SetToolTipText(FText::FromString(TEXT("临时切换，只在本次运行有效，不会保存")));
+        UHorizontalBoxSlot* ButtonSlot = WeatherRow->AddChildToHorizontalBox(Button);
+        ButtonSlot->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
+        ButtonSlot->SetVerticalAlignment(VAlign_Center);
+        ButtonSlot->SetPadding(FMargin(2.0f, 0.0f));
+        WeatherTypeButtons.Add(Button);
+    }
+    UTextBlock* IntensityLabel = MakeText(NAME_None, TEXT("强度："),
+        DockBodyFontSize, false, FOntoTwinGlassTheme::SecondaryText());
+    UHorizontalBoxSlot* IntensityLabelSlot = WeatherRow->AddChildToHorizontalBox(IntensityLabel);
+    IntensityLabelSlot->SetVerticalAlignment(VAlign_Center);
+    IntensityLabelSlot->SetPadding(FMargin(14.0f, 0.0f, 8.0f, 0.0f));
+    WeatherIntensityButtons.Reset();
+    for (const EOntoTwinWeatherIntensity Intensity : UOntoTwinEnvironmentComponent::AllWeatherIntensities())
+    {
+        UOntoTwinRuntimeDockButton* Button = MakeButton(
+            NAME_None, UOntoTwinEnvironmentComponent::WeatherIntensityLabel(Intensity),
+            EOntoTwinRuntimeDockAction::SelectWeatherIntensity,
+            UOntoTwinEnvironmentComponent::WeatherIntensityId(Intensity), INDEX_NONE, true);
+        Button->SetToolTipText(FText::FromString(TEXT("临时切换，只在本次运行有效，不会保存")));
+        UHorizontalBoxSlot* ButtonSlot = WeatherRow->AddChildToHorizontalBox(Button);
+        ButtonSlot->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
+        ButtonSlot->SetVerticalAlignment(VAlign_Center);
+        ButtonSlot->SetPadding(FMargin(2.0f, 0.0f));
+        WeatherIntensityButtons.Add(Button);
+    }
+    UVerticalBoxSlot* WeatherRowSlot = Panel->AddChildToVerticalBox(WrapSpaceControl(WeatherRow));
+    WeatherRowSlot->SetPadding(FMargin(0.0f, 8.0f, 0.0f, 0.0f));
+
+    UHorizontalBox* WeatherStatusRow = WidgetTree->ConstructWidget<UHorizontalBox>(
+        UHorizontalBox::StaticClass(), TEXT("RuntimeDockWeatherStatusRow"));
+    WeatherStatusRow->SetVisibility(ESlateVisibility::SelfHitTestInvisible);
+    WeatherStatusText = MakeText(TEXT("RuntimeDockWeatherStatus"), TEXT("当前：晴"),
+        DockBodyFontSize, false, FOntoTwinGlassTheme::PrimaryText());
+    WeatherStatusText->SetTextOverflowPolicy(ETextOverflowPolicy::Ellipsis);
+    UHorizontalBoxSlot* WeatherStatusSlot = WeatherStatusRow->AddChildToHorizontalBox(WeatherStatusText);
+    WeatherStatusSlot->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
+    WeatherStatusSlot->SetVerticalAlignment(VAlign_Center);
+    RestoreWebWeatherBounds = WidgetTree->ConstructWidget<USizeBox>(
+        USizeBox::StaticClass(), TEXT("RuntimeDockRestoreWebWeatherBounds"));
+    RestoreWebWeatherBounds->SetHeightOverride(30.0f);
+    RestoreWebWeatherBounds->AddChild(MakeButton(
+        TEXT("RuntimeDockRestoreWebWeather"), TEXT("恢复网页设定"),
+        EOntoTwinRuntimeDockAction::RestoreWebWeather, FString(), INDEX_NONE, true));
+    RestoreWebWeatherBounds->SetVisibility(ESlateVisibility::Collapsed);
+    WeatherStatusRow->AddChildToHorizontalBox(RestoreWebWeatherBounds)->SetVerticalAlignment(VAlign_Center);
+    USizeBox* WeatherStatusBounds = WidgetTree->ConstructWidget<USizeBox>(USizeBox::StaticClass(), NAME_None);
+    WeatherStatusBounds->SetHeightOverride(32.0f);
+    WeatherStatusBounds->AddChild(WeatherStatusRow);
+    UVerticalBoxSlot* WeatherStatusRowSlot = Panel->AddChildToVerticalBox(WeatherStatusBounds);
+    WeatherStatusRowSlot->SetPadding(FMargin(0.0f, 8.0f, 0.0f, 0.0f));
     UpdateEnvironmentState();
 }
 
@@ -1849,6 +1917,66 @@ void UOntoTwinRuntimeDockWidget::UpdateEnvironmentState()
     if (LightingBakedHint)
     {
         LightingBakedHint->SetVisibility(Environment && Environment->HasBakedLighting()
+            ? ESlateVisibility::SelfHitTestInvisible : ESlateVisibility::Collapsed);
+    }
+    UpdateWeatherState(Environment);
+}
+
+void UOntoTwinRuntimeDockWidget::UpdateWeatherState(const UOntoTwinEnvironmentComponent* Environment)
+{
+    if (!WeatherStatusText) return;
+    const bool bAvailable = Environment && Environment->IsWeatherAvailable();
+    const FOntoTwinWeatherSettings Effective = Environment ? Environment->GetEffectiveWeather() : FOntoTwinWeatherSettings();
+    const TArray<EOntoTwinWeatherType>& Types = UOntoTwinEnvironmentComponent::AllWeatherTypes();
+    for (int32 Index = 0; Index < WeatherTypeButtons.Num(); ++Index)
+    {
+        UOntoTwinRuntimeDockButton* Button = WeatherTypeButtons[Index];
+        if (!Button) continue;
+        const bool bActive = bAvailable && Types.IsValidIndex(Index) && Types[Index] == Effective.Type;
+        Button->SetStyle(bActive ? BuildSelectedButtonStyle(7.0f) : BuildButtonStyle(7.0f));
+        Button->SetIsEnabled(bAvailable);
+    }
+    // Clear weather has no strength.
+    const bool bHasStrength = bAvailable && Effective.Type != EOntoTwinWeatherType::Clear;
+    const TArray<EOntoTwinWeatherIntensity>& Intensities = UOntoTwinEnvironmentComponent::AllWeatherIntensities();
+    for (int32 Index = 0; Index < WeatherIntensityButtons.Num(); ++Index)
+    {
+        UOntoTwinRuntimeDockButton* Button = WeatherIntensityButtons[Index];
+        if (!Button) continue;
+        const bool bActive = bHasStrength && Intensities.IsValidIndex(Index) && Intensities[Index] == Effective.Intensity;
+        Button->SetStyle(bActive ? BuildSelectedButtonStyle(7.0f) : BuildButtonStyle(7.0f));
+        Button->SetIsEnabled(bHasStrength);
+    }
+    FString Status;
+    if (!Environment)
+    {
+        Status = TEXT("当前场景没有环境组件，无法切换天气");
+    }
+    else if (!bAvailable)
+    {
+        Status = TEXT("本工程未安装天气插件");
+    }
+    else if (Environment->IsWeatherTemporary())
+    {
+        Status = Environment->HasWebWeather()
+            ? FString::Printf(TEXT("天气临时：%s（网页设定为：%s）"),
+                *UOntoTwinEnvironmentComponent::WeatherLabel(Effective),
+                *UOntoTwinEnvironmentComponent::WeatherLabel(Environment->GetWebWeather()))
+            : FString::Printf(TEXT("天气临时：%s（未连接网页设定，恢复后回到晴）"),
+                *UOntoTwinEnvironmentComponent::WeatherLabel(Effective));
+    }
+    else
+    {
+        Status = FString::Printf(TEXT("天气当前：%s%s"),
+            *UOntoTwinEnvironmentComponent::WeatherLabel(Effective),
+            Environment->HasWebWeather() ? TEXT("（网页设定）") : TEXT(""));
+    }
+    WeatherStatusText->SetText(FText::FromString(Status));
+    WeatherStatusText->SetColorAndOpacity(FSlateColor(bAvailable
+        ? FOntoTwinGlassTheme::PrimaryText() : FOntoTwinGlassTheme::MutedText()));
+    if (RestoreWebWeatherBounds)
+    {
+        RestoreWebWeatherBounds->SetVisibility(bAvailable && Environment->IsWeatherTemporary()
             ? ESlateVisibility::SelfHitTestInvisible : ESlateVisibility::Collapsed);
     }
 }
@@ -2799,6 +2927,29 @@ void UOntoTwinRuntimeDockWidget::HandleDockAction(
         if (UOntoTwinEnvironmentComponent* Environment = GetEnvironmentComponent())
         {
             Environment->RestoreWebSettings();
+        }
+        UpdateEnvironmentState();
+        return;
+    case EOntoTwinRuntimeDockAction::SelectWeatherType:
+    case EOntoTwinRuntimeDockAction::SelectWeatherIntensity:
+    {
+        UOntoTwinEnvironmentComponent* Environment = GetEnvironmentComponent();
+        if (Environment)
+        {
+            // Change one half of the request, keep the other half as shown now.
+            FOntoTwinWeatherSettings Settings = Environment->GetEffectiveWeather();
+            const bool bParsed = Action == EOntoTwinRuntimeDockAction::SelectWeatherType
+                ? UOntoTwinEnvironmentComponent::ParseWeatherTypeId(Payload, Settings.Type)
+                : UOntoTwinEnvironmentComponent::ParseWeatherIntensityId(Payload, Settings.Intensity);
+            if (bParsed) Environment->SetTemporaryWeather(Settings);
+        }
+        UpdateEnvironmentState();
+        return;
+    }
+    case EOntoTwinRuntimeDockAction::RestoreWebWeather:
+        if (UOntoTwinEnvironmentComponent* Environment = GetEnvironmentComponent())
+        {
+            Environment->RestoreWebWeather();
         }
         UpdateEnvironmentState();
         return;

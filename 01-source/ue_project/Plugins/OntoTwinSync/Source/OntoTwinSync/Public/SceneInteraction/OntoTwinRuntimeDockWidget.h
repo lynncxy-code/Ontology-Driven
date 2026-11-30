@@ -74,6 +74,9 @@ enum class EOntoTwinRuntimeDockAction : uint8
     TabEnvironment,
     SelectLightingPreset,
     RestoreWebLighting,
+    SelectWeatherType,
+    SelectWeatherIntensity,
+    RestoreWebWeather,
     SelectZone,
     EnterZone,
     OpenLevelMenu,
@@ -257,6 +260,19 @@ private:
     UPROPERTY()
     USizeBox* RestoreWebLightingBounds = nullptr;
 
+    // NEW-17 weather row: 5 types + 3 strengths; gray without a weather provider.
+    UPROPERTY(Transient)
+    TArray<TObjectPtr<UOntoTwinRuntimeDockButton>> WeatherTypeButtons;
+
+    UPROPERTY(Transient)
+    TArray<TObjectPtr<UOntoTwinRuntimeDockButton>> WeatherIntensityButtons;
+
+    UPROPERTY()
+    UTextBlock* WeatherStatusText = nullptr;
+
+    UPROPERTY()
+    USizeBox* RestoreWebWeatherBounds = nullptr;
+
     UPROPERTY()
     UOntoTwinRuntimeDockButton* SpaceTabButton = nullptr;
 
@@ -398,6 +414,7 @@ private:
     void UpdateContentHeight(float DeltaTime);
     float CurrentDockHeight() const;
     void UpdateEnvironmentState();
+    void UpdateWeatherState(const class UOntoTwinEnvironmentComponent* Environment);
     class UOntoTwinEnvironmentComponent* GetEnvironmentComponent() const;
     void BuildBusinessRows();
     void RefreshSpaceCatalog();

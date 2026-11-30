@@ -83,6 +83,10 @@ public:
 
     EOntoTwinLightingPreset GetEffectivePreset() const;
     EOntoTwinLightingPreset GetWebPreset() const { return WebSettings.Preset; }
+    /** The user adjustment applied now: the web one, or the temporary preset's own. */
+    FOntoTwinLightingSettings GetAppliedAdjustment() const;
+    /** Test hook: the web-side adjustment saved for one preset (neutral if none). */
+    FOntoTwinLightingSettings GetWebAdjustment(EOntoTwinLightingPreset Preset) const;
     bool IsTemporary() const { return bTemporary; }
     bool HasWebSettings() const { return bHasWebSettings; }
     bool HasBakedLighting() const { return bBakedLighting; }
@@ -154,6 +158,9 @@ private:
     bool bBakedLighting = false;
 
     FOntoTwinLightingSettings WebSettings;
+    // Each preset keeps its own adjustment on the web (2026-11-29). WebSettings
+    // holds the active preset's; this map serves the Tab panel's temporary switch.
+    TMap<uint8, FOntoTwinLightingSettings> WebAdjustments;
     bool bHasWebSettings = false;
     int32 WebRevision = INDEX_NONE;
     bool bTemporary = false;

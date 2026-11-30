@@ -345,11 +345,44 @@ void UOntoTwinEnvironmentComponent::ApplyRuntimeProjection(const TSharedPtr<FJso
     Incoming.ColorShift = FMath::Clamp(static_cast<float>(Color), -1.0f, 1.0f);
     Incoming.bShadows = bShadows;
 
+    // Per-preset adjustments (optional: an older backend sends only the flat set).
+    TMap<uint8, FOntoTwinLightingSettings> IncomingAdjustments;
+    const TSharedPtr<FJsonObject>* Adjustments = nullptr;
+    if ((*Lighting)->TryGetObjectField(TEXT("adjustments"), Adjustments) && Adjustments && Adjustments->IsValid())
+    {
+        for (const auto& Pair : (*Adjustments)->Values)
+        {
+            EOntoTwinLightingPreset Key;
+            const TSharedPtr<FJsonObject>* Item = nullptr;
+            if (!ParsePresetId(Pair.Key, Key) || !Pair.Value.IsValid() || !Pair.Value->TryGetObject(Item) || !Item) continue;
+            FOntoTwinLightingSettings Value;
+            Value.Preset = Key;
+            double ItemExposure = 0.0;
+            double ItemColor = 0.0;
+            bool bItemShadows = true;
+            (*Item)->TryGetNumberField(TEXT("exposure_bias"), ItemExposure);
+            (*Item)->TryGetNumberField(TEXT("color_shift"), ItemColor);
+            (*Item)->TryGetBoolField(TEXT("shadows"), bItemShadows);
+            Value.ExposureBias = FMath::Clamp(static_cast<float>(ItemExposure), -2.0f, 2.0f);
+            Value.ColorShift = FMath::Clamp(static_cast<float>(ItemColor), -1.0f, 1.0f);
+            Value.bShadows = bItemShadows;
+            IncomingAdjustments.Add(static_cast<uint8>(Key), Value);
+        }
+    }
+    IncomingAdjustments.Add(static_cast<uint8>(Incoming.Preset), Incoming);
+
     // Compare the lighting content only (never the shared scene revision), so a
     // roaming-route edit on the web does not cancel a temporary preset.
-    if (bHasWebSettings && Incoming == WebSettings) return;
+    bool bSameAdjustments = IncomingAdjustments.Num() == WebAdjustments.Num();
+    for (const auto& Pair : IncomingAdjustments)
+    {
+        const FOntoTwinLightingSettings* Existing = WebAdjustments.Find(Pair.Key);
+        bSameAdjustments = bSameAdjustments && Existing && *Existing == Pair.Value;
+    }
+    if (bHasWebSettings && Incoming == WebSettings && bSameAdjustments) return;
     const bool bContentChanged = bHasWebSettings;
     WebSettings = Incoming;
+    WebAdjustments = MoveTemp(IncomingAdjustments);
     bHasWebSettings = true;
     if (bContentChanged && bTemporary)
     {
@@ -358,6 +391,19 @@ void UOntoTwinEnvironmentComponent::ApplyRuntimeProjection(const TSharedPtr<FJso
         return;
     }
     Recompose(bContentChanged ? TEXT("web_changed") : TEXT("web_first"));
+}
+
+FOntoTwinLightingSettings UOntoTwinEnvironmentComponent::GetWebAdjustment(const EOntoTwinLightingPreset Preset) const
+{
+    if (const FOntoTwinLightingSettings* Found = WebAdjustments.Find(static_cast<uint8>(Preset))) return *Found;
+    FOntoTwinLightingSettings Neutral;
+    Neutral.Preset = Preset;
+    return Neutral;
+}
+
+FOntoTwinLightingSettings UOntoTwinEnvironmentComponent::GetAppliedAdjustment() const
+{
+    return bTemporary ? GetWebAdjustment(TemporaryPreset) : WebSettings;
 }
 
 void UOntoTwinEnvironmentComponent::SetTemporaryPreset(const EOntoTwinLightingPreset Preset)
@@ -390,6 +436,7 @@ void UOntoTwinEnvironmentComponent::RestoreLevel()
 {
     if (!bSnapshotCaptured) return;
     WebSettings = FOntoTwinLightingSettings();
+    WebAdjustments.Reset();
     bTemporary = false;
     Weather = FOntoTwinWeatherLightingModifier();
     Recompose(TEXT("restore_level"));
@@ -401,7 +448,7 @@ void UOntoTwinEnvironmentComponent::Recompose(const TCHAR* Reason)
     if (!Presets) Presets = UOntoTwinEnvironmentPresetAsset::LoadOrDefault();
     const EOntoTwinLightingPreset Preset = GetEffectivePreset();
     const FOntoTwinLightingPresetParams& Params = Presets->Get(Preset);
-    const FOntoTwinLightingSettings& User = WebSettings;
+    const FOntoTwinLightingSettings User = GetAppliedAdjustment();
     bool bLightingChanged = false;
     bool bSunRotated = false;
 

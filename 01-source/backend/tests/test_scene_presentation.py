@@ -31,10 +31,25 @@ UE_HEADERS = {
 }
 
 
-def lighting(**overrides):
-    value = {"preset": "night", "exposure_bias": 0.5, "color_shift": -0.25, "shadows": False}
-    value.update(overrides)
-    return value
+PRESETS = ("level_default", "day", "dusk", "night", "showcase")
+NEUTRAL = {"exposure_bias": 0.0, "color_shift": 0.0, "shadows": True}
+
+
+def lighting(preset="night", **overrides):
+    """Saved lighting: every preset has its own adjustment; ``night`` is tuned."""
+    adjustments = {key: dict(NEUTRAL) for key in PRESETS}
+    adjustments["night"] = {"exposure_bias": 0.5, "color_shift": -0.25, "shadows": False}
+    adjustments["night"].update(overrides)
+    return {"preset": preset, "adjustments": adjustments}
+
+
+def projected(value):
+    """What UE receives: the active preset's adjustment flattened, plus the map."""
+    return {"preset": value["preset"], **value["adjustments"][value["preset"]],
+            "adjustments": value["adjustments"]}
+
+
+NIGHT = "environment.lighting.adjustments.night"
 
 
 def heartbeat(environment=None):
@@ -99,7 +114,7 @@ class ScenePresentationTestCase(unittest.TestCase):
         result = self.service.get_environment()
         self.assertEqual(0, result["revision"])
         self.assertEqual(
-            {"preset": "level_default", "exposure_bias": 0.0, "color_shift": 0.0, "shadows": True},
+            {"preset": "level_default", "adjustments": {key: NEUTRAL for key in PRESETS}},
             result["lighting"],
         )
         self.assertEqual(0, result["runtime"]["online_count"])
@@ -129,6 +144,36 @@ class ScenePresentationTestCase(unittest.TestCase):
             self.service.save_environment({"lighting": lighting(preset="dusk")}, 0)
         self.assertEqual("night", self.service.get_environment()["lighting"]["preset"])
 
+    def test_each_preset_keeps_its_own_adjustment(self):
+        value = lighting()
+        value["adjustments"]["day"] = {"exposure_bias": -0.9, "color_shift": 0.3, "shadows": True}
+        self.service.save_environment({"lighting": value}, 0)
+        self.service.save_environment({"lighting": {**value, "preset": "day"}}, 1)
+        saved = self.service.get_environment()["lighting"]
+        self.assertEqual("day", saved["preset"])
+        self.assertEqual(value["adjustments"]["night"], saved["adjustments"]["night"])
+        self.assertEqual(-0.9, saved["adjustments"]["day"]["exposure_bias"])
+        projection = projected(saved)
+        self.assertEqual(-0.9, projection["exposure_bias"])
+        self.assertEqual(0.3, projection["color_shift"])
+
+    def test_old_single_adjustment_reads_as_that_presets_adjustment(self):
+        project = self.store.get_active_copy()
+        def seed(working):
+            working["scene_interactions"]["environment"] = {"revision": 3, "lighting": {
+                "preset": "day", "exposure_bias": -0.9, "color_shift": 0.0, "shadows": True}}
+        self.store.transact_expected_active(project["id"], seed)
+        read = self.service.get_environment()
+        self.assertEqual(3, read["revision"])
+        self.assertEqual("day", read["lighting"]["preset"])
+        self.assertEqual({"exposure_bias": -0.9, "color_shift": 0.0, "shadows": True},
+                         read["lighting"]["adjustments"]["day"])
+        self.assertEqual(NEUTRAL, read["lighting"]["adjustments"]["night"])
+        # The next save writes the new shape only.
+        self.service.save_environment({"lighting": read["lighting"]}, 3)
+        stored = self.store.get_active_copy()["scene_interactions"]["environment"]["lighting"]
+        self.assertEqual({"preset", "adjustments"}, set(stored))
+
     def test_expected_project_guard(self):
         with self.assertRaises(ProjectMismatch):
             self.service.save_environment({"lighting": lighting()}, 0, "another-project")
@@ -142,35 +187,44 @@ class ScenePresentationTestCase(unittest.TestCase):
 
     def test_validation_rejects_bad_values(self):
         self.assert_invalid({"lighting": lighting(preset="overcast")}, "environment.lighting.preset")
-        self.assert_invalid({"lighting": lighting(exposure_bias=2.5)}, "environment.lighting.exposure_bias")
-        self.assert_invalid({"lighting": lighting(exposure_bias=math.nan)}, "environment.lighting.exposure_bias")
-        self.assert_invalid({"lighting": lighting(exposure_bias=math.inf)}, "environment.lighting.exposure_bias")
-        self.assert_invalid({"lighting": lighting(exposure_bias=True)}, "environment.lighting.exposure_bias")
-        self.assert_invalid({"lighting": lighting(color_shift=-1.01)}, "environment.lighting.color_shift")
-        self.assert_invalid({"lighting": lighting(color_shift="0.2")}, "environment.lighting.color_shift")
-        self.assert_invalid({"lighting": lighting(shadows=1)}, "environment.lighting.shadows")
+        self.assert_invalid({"lighting": lighting(exposure_bias=2.5)}, f"{NIGHT}.exposure_bias")
+        self.assert_invalid({"lighting": lighting(exposure_bias=math.nan)}, f"{NIGHT}.exposure_bias")
+        self.assert_invalid({"lighting": lighting(exposure_bias=math.inf)}, f"{NIGHT}.exposure_bias")
+        self.assert_invalid({"lighting": lighting(exposure_bias=True)}, f"{NIGHT}.exposure_bias")
+        self.assert_invalid({"lighting": lighting(color_shift=-1.01)}, f"{NIGHT}.color_shift")
+        self.assert_invalid({"lighting": lighting(color_shift="0.2")}, f"{NIGHT}.color_shift")
+        self.assert_invalid({"lighting": lighting(shadows=1)}, f"{NIGHT}.shadows")
         self.assert_invalid({"lighting": {**lighting(), "sun_pitch": 10}}, "environment.lighting.sun_pitch")
         partial = lighting()
-        del partial["shadows"]
-        self.assert_invalid({"lighting": partial}, "environment.lighting.shadows")
+        del partial["adjustments"]["night"]["shadows"]
+        self.assert_invalid({"lighting": partial}, f"{NIGHT}.shadows")
+        missing = lighting()
+        del missing["adjustments"]["dusk"]
+        self.assert_invalid({"lighting": missing}, "environment.lighting.adjustments.dusk")
+        extra = lighting()
+        extra["adjustments"]["overcast"] = dict(NEUTRAL)
+        self.assert_invalid({"lighting": extra}, "environment.lighting.adjustments.overcast")
+        self.assert_invalid({"lighting": {"preset": "night", "exposure_bias": 0.5,
+                                          "color_shift": 0, "shadows": True}},
+                            "environment.lighting.adjustments")
         self.assert_invalid({"lighting": lighting(), "weather": {}}, "environment.weather")
         self.assert_invalid({}, "environment")
 
     def test_range_edges_are_accepted_and_rounded(self):
         normalized = validate_environment_update({"lighting": lighting(exposure_bias=-2, color_shift=0.123456)})
-        self.assertEqual(-2.0, normalized["lighting"]["exposure_bias"])
-        self.assertEqual(0.12, normalized["lighting"]["color_shift"])
+        self.assertEqual(-2.0, normalized["lighting"]["adjustments"]["night"]["exposure_bias"])
+        self.assertEqual(0.12, normalized["lighting"]["adjustments"]["night"]["color_shift"])
 
     # ---- projection ----------------------------------------------------
 
     def test_runtime_projection_carries_environment_outside_runtime_token(self):
         scene_interactions = SceneInteractionService(self.store, ResourceCatalog(), self.registry)
         before = scene_interactions.runtime_projection({"mode": "matched"}, self.project_id)
-        self.assertEqual({"revision": 0, "lighting": self.service.get_environment()["lighting"]},
+        self.assertEqual({"revision": 0, "lighting": projected(self.service.get_environment()["lighting"])},
                          before["environment"])
         self.service.save_environment({"lighting": lighting()}, 0)
         after = scene_interactions.runtime_projection({"mode": "matched"}, self.project_id)
-        self.assertEqual({"revision": 1, "lighting": lighting()}, after["environment"])
+        self.assertEqual({"revision": 1, "lighting": projected(lighting())}, after["environment"])
         self.assertEqual(before["runtime_token"], after["runtime_token"])
         self.assertEqual(before["revision"], after["revision"])
 
@@ -266,7 +320,7 @@ class ScenePresentationTestCase(unittest.TestCase):
         self.assertEqual(422, missing_revision.status_code)
         runtime = client.get("/api/v2/scene-interactions/runtime", headers=UE_HEADERS)
         self.assertEqual(200, runtime.status_code)
-        self.assertEqual({"revision": 1, "lighting": lighting()}, runtime.get_json()["environment"])
+        self.assertEqual({"revision": 1, "lighting": projected(lighting())}, runtime.get_json()["environment"])
 
 
 def test_app_registers_environment_routes():

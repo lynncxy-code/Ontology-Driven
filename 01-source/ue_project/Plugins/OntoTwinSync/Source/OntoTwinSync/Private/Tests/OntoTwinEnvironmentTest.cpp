@@ -202,4 +202,55 @@ bool FOntoTwinEnvironmentPresetIdTest::RunTest(const FString& Parameters)
     TestTrue(TEXT("Run id is empty without a game instance"), UOntoTwinRuntimeSessionSubsystem::RunIdFor(nullptr).IsEmpty());
     return true;
 }
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FOntoTwinEnvironmentPerPresetTest,
+    "OntoTwin.Environment.PerPresetAdjustments",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FOntoTwinEnvironmentPerPresetTest::RunTest(const FString& Parameters)
+{
+    FEnvironmentTestWorld Test(EComponentMobility::Movable, true);
+    UOntoTwinEnvironmentComponent* Env = Test.Environment;
+
+    // Web: active preset day (-0.9), showcase tuned to +0.6 / warmer, no shadows.
+    const TSharedPtr<FJsonObject> Environment = Projection(1, TEXT("day"), -0.9, 0.0, true);
+    const TSharedPtr<FJsonObject> Adjustments = MakeShared<FJsonObject>();
+    auto Add = [&Adjustments](const TCHAR* Id, double Exposure, double Color, bool bShadows)
+    {
+        const TSharedPtr<FJsonObject> Item = MakeShared<FJsonObject>();
+        Item->SetNumberField(TEXT("exposure_bias"), Exposure);
+        Item->SetNumberField(TEXT("color_shift"), Color);
+        Item->SetBoolField(TEXT("shadows"), bShadows);
+        Adjustments->SetObjectField(Id, Item);
+    };
+    Add(TEXT("level_default"), 0.0, 0.0, true);
+    Add(TEXT("day"), -0.9, 0.0, true);
+    Add(TEXT("showcase"), 0.6, 0.4, false);
+    Environment->GetObjectField(TEXT("lighting"))->SetObjectField(TEXT("adjustments"), Adjustments);
+    Env->ApplyRuntimeProjection(Environment);
+
+    TestTrue(TEXT("Web preset uses its own exposure"),
+        FMath::IsNearlyEqual(Env->GetAppliedAdjustment().ExposureBias, -0.9f, 0.001f));
+    Env->SetTemporaryPreset(EOntoTwinLightingPreset::Showcase);
+    const FOntoTwinLightingSettings Showcase = Env->GetAppliedAdjustment();
+    TestTrue(TEXT("Temporary showcase uses showcase's exposure"), FMath::IsNearlyEqual(Showcase.ExposureBias, 0.6f, 0.001f));
+    TestTrue(TEXT("Temporary showcase uses showcase's color"), FMath::IsNearlyEqual(Showcase.ColorShift, 0.4f, 0.001f));
+    TestFalse(TEXT("Temporary showcase uses showcase's shadows"), Showcase.bShadows);
+    TestFalse(TEXT("Showcase turns the sun's shadows off"), Test.Sun->CastShadows != 0);
+    Env->SetTemporaryPreset(EOntoTwinLightingPreset::Night);
+    TestTrue(TEXT("A preset never tuned on the web is neutral"),
+        FMath::IsNearlyEqual(Env->GetAppliedAdjustment().ExposureBias, 0.0f, 0.001f));
+    Env->RestoreWebSettings();
+    TestTrue(TEXT("Restore returns to day's own exposure"),
+        FMath::IsNearlyEqual(Env->GetAppliedAdjustment().ExposureBias, -0.9f, 0.001f));
+
+    // Changing only another preset's values on the web is still a web change.
+    Env->SetTemporaryPreset(EOntoTwinLightingPreset::Showcase);
+    Add(TEXT("showcase"), 1.0, 0.4, false);
+    Env->ApplyRuntimeProjection(Environment);
+    TestFalse(TEXT("Editing showcase on the web cancels the temporary state"), Env->IsTemporary());
+    TestTrue(TEXT("Showcase keeps the new web value"),
+        FMath::IsNearlyEqual(Env->GetWebAdjustment(EOntoTwinLightingPreset::Showcase).ExposureBias, 1.0f, 0.001f));
+    return true;
+}
+
 #endif

@@ -23,7 +23,11 @@ COLOR_SHIFT_RANGE = (-1.0, 1.0)
 
 # Sections NEW-16 (placed_light_limits) and NEW-17 (weather) will add later.
 ENVIRONMENT_SECTIONS = ("lighting",)
-LIGHTING_FIELDS = ("preset", "exposure_bias", "color_shift", "shadows")
+# Every lighting preset keeps its own adjustments (product decision 2026-11-29):
+# switching preset on the web shows that preset's values, and UE applies the
+# values of whichever preset is active, including a temporary switch.
+ADJUSTMENT_FIELDS = ("exposure_bias", "color_shift", "shadows")
+LIGHTING_FIELDS = ("preset", "adjustments")
 
 # Level objects the UE environment component may report as absent.
 ENVIRONMENT_TARGETS = ("sun", "sky_light", "sky_atmosphere", "fog", "sky_sphere")
@@ -35,21 +39,48 @@ class EnvironmentValidationError(ValueError):
         super().__init__("; ".join(f"{item['path']}: {item['message']}" for item in errors))
 
 
-def default_lighting():
+def default_adjustment():
     # shadows=True means "keep the level/preset shadow setting"; False forces
-    # the main sun to stop casting shadows. Defaults reproduce the level as-is.
-    return {"preset": "level_default", "exposure_bias": 0.0, "color_shift": 0.0, "shadows": True}
+    # the main sun to stop casting shadows. Defaults reproduce the preset as-is.
+    return {"exposure_bias": 0.0, "color_shift": 0.0, "shadows": True}
+
+
+def default_lighting():
+    return {
+        "preset": "level_default",
+        "adjustments": {key: default_adjustment() for key in LIGHTING_PRESET_IDS},
+    }
+
+
+def lighting_with_defaults(stored):
+    """Complete lighting view with one adjustment per preset.
+
+    Older drafts stored a single ``exposure_bias / color_shift / shadows`` set
+    next to ``preset``; it is read as the adjustment of that stored preset.
+    """
+    lighting = default_lighting()
+    if not isinstance(stored, dict):
+        return lighting
+    preset = stored.get("preset")
+    if isinstance(preset, str) and preset in LIGHTING_PRESET_IDS:
+        lighting["preset"] = preset
+    legacy = {key: stored[key] for key in ADJUSTMENT_FIELDS if key in stored}
+    if legacy:
+        lighting["adjustments"][lighting["preset"]].update(copy.deepcopy(legacy))
+    adjustments = stored.get("adjustments")
+    if isinstance(adjustments, dict):
+        for key, value in adjustments.items():
+            if key in LIGHTING_PRESET_IDS and isinstance(value, dict):
+                for field in ADJUSTMENT_FIELDS:
+                    if field in value:
+                        lighting["adjustments"][key][field] = copy.deepcopy(value[field])
+    return lighting
 
 
 def environment_with_defaults(raw):
     """Return a complete environment view; never mutates stored data."""
     raw = raw if isinstance(raw, dict) else {}
-    lighting = default_lighting()
-    stored = raw.get("lighting")
-    if isinstance(stored, dict):
-        for key in LIGHTING_FIELDS:
-            if key in stored:
-                lighting[key] = copy.deepcopy(stored[key])
+    lighting = lighting_with_defaults(raw.get("lighting"))
     revision = raw.get("revision")
     if isinstance(revision, bool) or not isinstance(revision, int) or revision < 0:
         revision = 0
@@ -70,6 +101,30 @@ def _number(value, path, low, high, errors):
     return round(number, 2)
 
 
+def _validate_adjustment(value, path, errors):
+    if not isinstance(value, dict):
+        errors.append({"path": path, "message": "必须是对象"})
+        return None
+    for key in sorted(set(value) - set(ADJUSTMENT_FIELDS)):
+        errors.append({"path": f"{path}.{key}", "message": "未知字段"})
+    for key in ADJUSTMENT_FIELDS:
+        if key not in value:
+            errors.append({"path": f"{path}.{key}", "message": "缺少字段"})
+    result = {}
+    if "exposure_bias" in value:
+        result["exposure_bias"] = _number(
+            value["exposure_bias"], f"{path}.exposure_bias", *EXPOSURE_BIAS_RANGE, errors)
+    if "color_shift" in value:
+        result["color_shift"] = _number(
+            value["color_shift"], f"{path}.color_shift", *COLOR_SHIFT_RANGE, errors)
+    if "shadows" in value:
+        if not isinstance(value["shadows"], bool):
+            errors.append({"path": f"{path}.shadows", "message": "必须是布尔值"})
+        else:
+            result["shadows"] = value["shadows"]
+    return result
+
+
 def validate_lighting(value, path="environment.lighting"):
     errors = []
     if not isinstance(value, dict):
@@ -86,17 +141,20 @@ def validate_lighting(value, path="environment.lighting"):
             errors.append({"path": f"{path}.preset", "message": "不在可选的灯光方案里"})
         else:
             result["preset"] = preset
-    if "exposure_bias" in value:
-        result["exposure_bias"] = _number(
-            value["exposure_bias"], f"{path}.exposure_bias", *EXPOSURE_BIAS_RANGE, errors)
-    if "color_shift" in value:
-        result["color_shift"] = _number(
-            value["color_shift"], f"{path}.color_shift", *COLOR_SHIFT_RANGE, errors)
-    if "shadows" in value:
-        if not isinstance(value["shadows"], bool):
-            errors.append({"path": f"{path}.shadows", "message": "必须是布尔值"})
+    if "adjustments" in value:
+        adjustments = value["adjustments"]
+        if not isinstance(adjustments, dict):
+            errors.append({"path": f"{path}.adjustments", "message": "必须是对象"})
         else:
-            result["shadows"] = value["shadows"]
+            for key in sorted(set(adjustments) - set(LIGHTING_PRESET_IDS)):
+                errors.append({"path": f"{path}.adjustments.{key}", "message": "不在可选的灯光方案里"})
+            result["adjustments"] = {}
+            for key in LIGHTING_PRESET_IDS:
+                if key not in adjustments:
+                    errors.append({"path": f"{path}.adjustments.{key}", "message": "缺少字段"})
+                    continue
+                result["adjustments"][key] = _validate_adjustment(
+                    adjustments[key], f"{path}.adjustments.{key}", errors)
     if errors:
         raise EnvironmentValidationError(errors)
     return result

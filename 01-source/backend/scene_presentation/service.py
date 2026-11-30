@@ -29,7 +29,16 @@ def environment_projection(project):
     """The block UE receives in ``/api/v2/scene-interactions/runtime``."""
     scene = (project or {}).get("scene_interactions")
     raw = scene.get("environment") if isinstance(scene, dict) else None
-    return environment_with_defaults(raw)
+    environment = environment_with_defaults(raw)
+    lighting = environment["lighting"]
+    # UE applies the active preset's adjustment directly (flat fields) and uses
+    # ``adjustments`` only when its Tab panel temporarily switches preset.
+    environment["lighting"] = {
+        "preset": lighting["preset"],
+        **lighting["adjustments"][lighting["preset"]],
+        "adjustments": lighting["adjustments"],
+    }
+    return environment
 
 
 def summarize_runtime_clients(statuses):
@@ -71,7 +80,9 @@ class EnvironmentService:
 
     def get_environment(self):
         project = self._active_project()
-        environment = environment_projection(project)
+        scene = project.get("scene_interactions")
+        environment = environment_with_defaults(
+            scene.get("environment") if isinstance(scene, dict) else None)
         return {
             "project_id": project.get("id"),
             "revision": environment["revision"],

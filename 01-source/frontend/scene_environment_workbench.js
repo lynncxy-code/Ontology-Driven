@@ -4,7 +4,24 @@
   // 4.7 NEW-15 环境 · 全局灯光。网页只存“要求的值”；UE 每 2 秒回报实际生效情况。
   const { reactive, computed, onMounted, onBeforeUnmount, watch } = Vue;
   const clone = value => JSON.parse(JSON.stringify(value));
-  const DEFAULT_LIGHTING = () => ({ preset: "level_default", exposure_bias: 0, color_shift: 0, shadows: true });
+  // 每个灯光方案各记一套参数（产品 2026-11-29 决定）：切换方案时滑块显示该方案自己的数值。
+  const PRESET_IDS = ["level_default", "day", "dusk", "night", "showcase"];
+  const NEUTRAL = () => ({ exposure_bias: 0, color_shift: 0, shadows: true });
+  const DEFAULT_LIGHTING = () => ({
+    preset: "level_default",
+    adjustments: Object.fromEntries(PRESET_IDS.map(id => [id, NEUTRAL()])),
+  });
+  const sameAdjustment = (a, b) => Number(a?.exposure_bias ?? 0) === Number(b?.exposure_bias ?? 0)
+    && Number(a?.color_shift ?? 0) === Number(b?.color_shift ?? 0)
+    && Boolean(a?.shadows ?? true) === Boolean(b?.shadows ?? true);
+  // 后台返回的数据补齐成“5 个方案各一套”，不认识的方案丢掉。
+  function normalizeLighting(value) {
+    const result = DEFAULT_LIGHTING();
+    if (value && PRESET_IDS.includes(value.preset)) result.preset = value.preset;
+    const adjustments = (value && value.adjustments) || {};
+    for (const id of PRESET_IDS) Object.assign(result.adjustments[id], clone(adjustments[id] || {}));
+    return result;
+  }
   const PRESET_HINTS = {
     level_default: "美术在关卡里调好的原始灯光，升级后默认就是它",
     day: "明亮的日间阳光",
@@ -25,7 +42,7 @@
             <p class="env-lead">在这里设定灯光，UE 约 1 秒内生效。UE 的 Tab 面板里也能临时切换方案，但不会保存。</p>
           </div>
           <div class="env-actions">
-            <span class="env-save-state" :class="{dirty}">{{ dirty ? '有未应用修改' : '已保存' }}</span>
+            <span class="env-save-state" :class="{dirty}">{{ dirty ? dirtyText : '已保存' }}</span>
             <span class="env-revision">版本 {{ state.revision }}</span>
             <button class="btn" :disabled="state.saving||isDefault" @click="resetDraft">恢复关卡原样</button>
             <button class="btn btn-primary" :disabled="state.saving||!dirty" @click="save">{{ state.saving ? '正在应用…' : '保存并应用' }}</button>
@@ -44,18 +61,27 @@
               <button v-for="item in state.options.presets" :key="item.id" type="button" role="radio"
                 class="env-preset" :class="{active:draft.preset===item.id}" :aria-checked="draft.preset===item.id"
                 @click="draft.preset=item.id">
-                <span class="env-preset-name">{{ item.label }}</span>
+                <span class="env-preset-name">{{ item.label }}
+                  <span v-if="state.saved.preset===item.id" class="env-tag env-tag-live">当前生效</span>
+                  <span v-else-if="draft.preset===item.id" class="env-tag">保存后生效</span>
+                  <span v-if="presetUnsaved(item.id)" class="env-tag env-tag-dirty">参数未保存</span>
+                  <span v-else-if="presetTuned(item.id)" class="env-tag">已微调</span>
+                </span>
                 <span class="env-preset-hint">{{ presetHint(item.id) }}</span>
               </button>
             </div>
 
-            <h2 class="env-card-title env-gap">参数</h2>
+            <div class="env-card-head env-gap">
+              <h2 class="env-card-title">「{{ presetLabel(draft.preset) }}」的参数</h2>
+              <button class="btn btn-sm" type="button" :disabled="state.saving||!presetTuned(draft.preset)" @click="resetCurrent">本方案参数归零</button>
+            </div>
+            <p class="env-hint">每个方案各记一套参数，切换方案时显示该方案自己的数值。数值是在方案效果上的微调，0 表示方案本来的样子。</p>
             <div class="env-param">
               <div class="env-param-head">
                 <label for="env-exposure">整体亮度</label>
-                <span class="env-value">{{ signed(draft.exposure_bias) }}</span>
+                <span class="env-value">{{ signed(current.exposure_bias) }}</span>
               </div>
-              <input id="env-exposure" type="range" step="0.1" v-model.number="draft.exposure_bias"
+              <input id="env-exposure" type="range" step="0.1" v-model.number="current.exposure_bias"
                 :min="state.options.exposure_bias[0]" :max="state.options.exposure_bias[1]">
               <div class="env-scale"><span>更暗</span><span>0 为原样</span><span>更亮</span></div>
             </div>
@@ -64,11 +90,11 @@
                 <label for="env-color">色温</label>
                 <span class="env-value">{{ colorLabel }}</span>
               </div>
-              <input id="env-color" type="range" step="0.05" v-model.number="draft.color_shift"
+              <input id="env-color" type="range" step="0.05" v-model.number="current.color_shift"
                 :min="state.options.color_shift[0]" :max="state.options.color_shift[1]">
               <div class="env-scale"><span>偏冷</span><span>0 为原样</span><span>偏暖</span></div>
             </div>
-            <label class="env-check"><input type="checkbox" v-model="draft.shadows">主太阳投射阴影</label>
+            <label class="env-check"><input type="checkbox" v-model="current.shadows">主太阳投射阴影</label>
             <p class="env-hint">关掉后主太阳不再产生阴影；打开时保持关卡和方案本来的阴影设置。</p>
           </section>
 
@@ -105,9 +131,19 @@
       const draft = reactive(DEFAULT_LIGHTING());
       let timer = null;
 
-      const same = (a, b) => a.preset === b.preset && Number(a.exposure_bias) === Number(b.exposure_bias)
-        && Number(a.color_shift) === Number(b.color_shift) && Boolean(a.shadows) === Boolean(b.shadows);
+      const same = (a, b) => a.preset === b.preset
+        && PRESET_IDS.every(id => sameAdjustment(a.adjustments[id], b.adjustments[id]));
       const dirty = computed(() => !state.loading && !same(draft, state.saved));
+      const current = computed(() => draft.adjustments[draft.preset]);
+      const presetUnsaved = id => !sameAdjustment(draft.adjustments[id], state.saved.adjustments[id]);
+      const presetTuned = id => !sameAdjustment(draft.adjustments[id], NEUTRAL());
+      const dirtyText = computed(() => {
+        const parts = [];
+        if (draft.preset !== state.saved.preset) parts.push(`方案改为「${presetLabel(draft.preset)}」`);
+        const tuned = PRESET_IDS.filter(presetUnsaved).map(id => `「${presetLabel(id)}」`);
+        if (tuned.length) parts.push(`${tuned.join("")}的参数`);
+        return `未保存：${parts.join("，")}`;
+      });
       const isDefault = computed(() => same(draft, DEFAULT_LIGHTING()));
       watch(dirty, value => emit("dirty-change", value));
 
@@ -116,7 +152,7 @@
       const targetLabel = id => TARGET_LABELS[id] || id;
       const signed = value => (Number(value) > 0 ? "+" : "") + Number(value).toFixed(1);
       const colorLabel = computed(() => {
-        const value = Number(draft.color_shift);
+        const value = Number(current.value.color_shift);
         if (Math.abs(value) < 0.001) return "原样";
         return (value < 0 ? "偏冷 " : "偏暖 ") + Math.abs(value).toFixed(2);
       });
@@ -140,11 +176,11 @@
         if (item.temporary || item.baked_lighting) return "dot-warn";
         return "dot-ok";
       }
-      function assignDraft(value) { Object.assign(draft, DEFAULT_LIGHTING(), clone(value || {})); }
+      function assignDraft(value) { Object.assign(draft, normalizeLighting(value)); }
       function applyResponse(data, { keepDraft } = {}) {
         state.revision = Number(data.revision || 0);
         state.projectId = data.project_id || state.projectId;
-        state.saved = { ...DEFAULT_LIGHTING(), ...(data.lighting || {}) };
+        state.saved = normalizeLighting(data.lighting);
         if (data.options) state.options = data.options;
         if (data.runtime) state.runtime = data.runtime;
         if (!keepDraft) assignDraft(state.saved);
@@ -167,6 +203,7 @@
         } catch (_) { /* 下一轮再试，不打扰用户 */ }
       }
       function resetDraft() { assignDraft(DEFAULT_LIGHTING()); }
+      function resetCurrent() { Object.assign(draft.adjustments[draft.preset], NEUTRAL()); }
       async function save() {
         state.saving = true;
         try {
@@ -196,8 +233,8 @@
       onMounted(async () => { await load(); timer = setInterval(pollStatus, STATUS_POLL_MS); });
       onBeforeUnmount(() => { if (timer) clearInterval(timer); });
 
-      return { state, draft, dirty, isDefault, colorLabel, summaryText, presetHint, targetLabel, signed,
-        clientLine, clientDot, load, save, resetDraft };
+      return { state, draft, current, dirty, dirtyText, isDefault, colorLabel, summaryText, presetHint, presetLabel,
+        presetUnsaved, presetTuned, targetLabel, signed, clientLine, clientDot, load, save, resetDraft, resetCurrent };
     },
   };
 })(window);

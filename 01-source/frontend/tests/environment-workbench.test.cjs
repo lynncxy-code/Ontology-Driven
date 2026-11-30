@@ -32,7 +32,17 @@ runtime.Vue.compile(component.template); // throws on template syntax errors
 // Mount with a fake axios to check the multi-UE summary wording (D35).
 const environment = {
     project_id: 'p1', revision: 3,
-    lighting: { preset: 'level_default', exposure_bias: 0, color_shift: 0, shadows: true },
+    // Each preset keeps its own adjustment; 'day' was tuned and saved earlier.
+    lighting: {
+        preset: 'level_default',
+        adjustments: {
+            level_default: { exposure_bias: 0, color_shift: 0, shadows: true },
+            day: { exposure_bias: -0.9, color_shift: 0.2, shadows: true },
+            dusk: { exposure_bias: 0, color_shift: 0, shadows: true },
+            night: { exposure_bias: 0, color_shift: 0, shadows: true },
+            showcase: { exposure_bias: 0, color_shift: 0, shadows: true },
+        },
+    },
     options: {
         presets: [['level_default', '关卡原样'], ['day', '白天'], ['dusk', '黄昏'], ['night', '夜晚'], ['showcase', '展示']]
             .map(([id, label]) => ({ id, label })),
@@ -63,11 +73,34 @@ vm.runInContext('var axios = this.axios; var document = this.document; var setIn
     assert.equal(exposed.clientLine(environment.runtime.clients[1]), '当前：夜晚（临时切换，网页设定为：关卡原样）');
     assert.equal(exposed.clientLine(environment.runtime.clients[0]), '当前：关卡原样，与网页设定一致');
     assert.equal(exposed.dirty.value, false);
+    // Switching preset shows that preset's own values, not the previous slider position.
+    assert.equal(exposed.current.value.exposure_bias, 0);
+    exposed.draft.preset = 'day';
+    assert.equal(exposed.current.value.exposure_bias, -0.9);
+    assert.equal(exposed.presetTuned('day'), true);
+    assert.equal(exposed.presetUnsaved('day'), false);
+    assert.equal(exposed.dirtyText.value, '未保存：方案改为「白天」');
+    exposed.draft.preset = 'night';
+    assert.equal(exposed.current.value.exposure_bias, 0);
+    exposed.current.value.exposure_bias = 0.5;
+    assert.equal(exposed.presetUnsaved('night'), true);
+    assert.equal(exposed.presetUnsaved('day'), false);
+    assert.equal(exposed.dirtyText.value, '未保存：方案改为「夜晚」，「夜晚」的参数');
+    exposed.draft.preset = 'day';
+    assert.equal(exposed.current.value.exposure_bias, -0.9, 'day keeps its own value');
+    exposed.draft.preset = 'night';
+    assert.equal(exposed.current.value.exposure_bias, 0.5, 'night keeps the unsaved tuning');
+    exposed.resetCurrent();
+    assert.equal(exposed.presetUnsaved('night'), false);
+    exposed.draft.preset = 'level_default';
+    assert.equal(exposed.dirty.value, false);
     exposed.draft.preset = 'night';
     assert.equal(exposed.dirty.value, true);
+    // 恢复关卡原样 clears every preset, including the saved 'day' tuning, so it is a change to save.
     exposed.resetDraft();
-    assert.equal(exposed.dirty.value, false);
     assert.equal(exposed.isDefault.value, true);
+    assert.equal(exposed.dirty.value, true);
+    assert.equal(exposed.dirtyText.value, '未保存：「白天」的参数');
     scope.stop();
-    console.log('PASS: environment menu entries, feature whitelist, template compiles, multi-UE summary wording, dirty tracking');
+    console.log('PASS: environment menu entries, feature whitelist, template compiles, multi-UE summary wording, per-preset adjustments, dirty tracking');
 })().catch(error => { console.error(error); process.exit(1); });

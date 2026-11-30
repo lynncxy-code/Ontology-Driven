@@ -6,6 +6,7 @@
 #include "Misc/CoreDelegates.h"
 #include "GameDelegates.h"
 #include "UI/OntoTwinGlassRenderer.h"
+#include "ScenePresentation/OntoTwinLevelSwitchSettings.h"
 
 namespace
 {
@@ -65,6 +66,8 @@ public:
 			[](TConstArrayView<const ITargetPlatform*>, TArray<FName>& Packages, TArray<FName>&)
 			{
 				Packages.AddUnique(FName(TEXT("/OntoTwinSync/ScenePresentation/DA_OntoTwinLightingPresets")));
+				// 4.7 NEW-14: maps and preview pictures listed in the level-switch settings.
+				UOntoTwinLevelSwitchSettings::CollectCookPackages(Packages);
 			});
 #endif
 	}

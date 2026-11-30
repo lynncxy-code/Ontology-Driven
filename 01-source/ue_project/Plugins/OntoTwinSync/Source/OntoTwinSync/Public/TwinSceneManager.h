@@ -397,6 +397,19 @@ public:
     bool IsRuntimeSelectionMultiple() const { return RuntimeSelectedInstances.Num() > 1; }
     bool IsRuntimeEditDirty() const { return bRuntimeEditDirty; }
     bool IsRuntimeEditSaving() const { return bRuntimeEditSaving; }
+    // 4.7 NEW-14 level switch: unsaved/in-flight states and the first device batch.
+    bool IsPlacementSending() const { return bPlacementSending; }
+    bool IsRuntimeBusinessDirty() const { return bRuntimeBusinessDirty; }
+    /** First device batch is in, or this level runs without a bound dataset (nothing to wait for). */
+    bool IsInitialLoadingSettled() const { return bInitialModelBaselineReady || bStartupLoadingSuspended; }
+    bool GetInitialModelLoadingProgress(int32& OutCompleted, int32& OutTotal) const
+    {
+        OutCompleted = LastModelLoadingCompleted;
+        OutTotal = LastModelLoadingTotal;
+        return LastModelLoadingTotal > 0;
+    }
+    /** After a level-switch cover lifts: show the model loading card if loading is still running. */
+    void ResumeModelLoadingCard();
     bool IsRuntimeWallSnapEnabled() const { return bEnableWallSnap; }
     bool IsRuntimeGridSnapEnabled() const { return bEnableGridSnap; }
     bool IsRuntimeEditModeActive() const { return bRuntimeEditMode; }
@@ -532,6 +545,9 @@ private:
 
     /** 首轮绑定核对为未绑定或后端暂不可达时释放全屏加载遮罩，仅保留顶部轻量胶囊提示。 */
     bool bStartupLoadingSuspended = false;
+    int32 LastModelLoadingCompleted = 0;
+    int32 LastModelLoadingTotal = 0;
+    FString LastModelLoadingFailure;
     bool bLevelStatusBannerDismissedByUser = false;
     uint8 LastLevelBannerKind = 0;
 

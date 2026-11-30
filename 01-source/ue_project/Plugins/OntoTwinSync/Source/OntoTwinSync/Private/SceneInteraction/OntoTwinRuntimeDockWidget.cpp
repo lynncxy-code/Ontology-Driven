@@ -2,6 +2,7 @@
 
 #include "SceneInteraction/TwinInteractionManagerComponent.h"
 #include "ScenePresentation/OntoTwinEnvironmentComponent.h"
+#include "ScenePresentation/OntoTwinLevelSwitchSubsystem.h"
 #include "TwinSceneManager.h"
 #include "UI/OntoTwinGlassRenderer.h"
 #include "UI/OntoTwinGlassTheme.h"
@@ -942,6 +943,31 @@ void UOntoTwinRuntimeDockWidget::BuildSpacePanel()
     CastChecked<USizeBoxSlot>(SpaceBreadcrumb->Slot)->SetVerticalAlignment(VAlign_Center);
     Panel->AddChildToVerticalBox(Location);
 
+    // 4.7 NEW-14: levels are the top tier (关卡 -> 楼栋 -> 楼层 -> 房间). No
+    // configured levels: no row, the tab looks exactly as before.
+    const UOntoTwinLevelSwitchSubsystem* Levels = UOntoTwinLevelSwitchSubsystem::Get(this);
+    if (Levels && Levels->HasLevels())
+    {
+        UHorizontalBox* LevelRow = WidgetTree->ConstructWidget<UHorizontalBox>(
+            UHorizontalBox::StaticClass(), TEXT("RuntimeDockLevelRow"));
+        LevelRow->SetVisibility(ESlateVisibility::SelfHitTestInvisible);
+        UTextBlock* LevelLabel = MakeText(NAME_None, TEXT("关卡："),
+            DockBodyFontSize, false, FOntoTwinGlassTheme::SecondaryText());
+        LevelRow->AddChildToHorizontalBox(LevelLabel)->SetVerticalAlignment(VAlign_Center);
+        LevelSelector = WidgetTree->ConstructWidget<UOntoTwinLevelComboBox>(
+            UOntoTwinLevelComboBox::StaticClass(), TEXT("RuntimeDockLevelSelector"));
+        LevelSelector->Configure(this);
+        LevelSelector->SetWidgetStyle(BuildComboStyle());
+        LevelSelector->SetItemStyle(BuildComboRowStyle());
+        LevelSelector->SetMaxListHeight(264.0f);
+        UHorizontalBoxSlot* LevelSlot = LevelRow->AddChildToHorizontalBox(WrapSpaceControl(LevelSelector));
+        LevelSlot->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
+        LevelSlot->SetPadding(FMargin(8.0f, 0.0f, 0.0f, 0.0f));
+        UVerticalBoxSlot* LevelRowSlot = Panel->AddChildToVerticalBox(WrapSpaceControl(LevelRow));
+        LevelRowSlot->SetPadding(FMargin(0.0f, 8.0f, 0.0f, 0.0f));
+        RefreshLevelSelector();
+    }
+
     UHorizontalBox* TargetRow = WidgetTree->ConstructWidget<UHorizontalBox>(
         UHorizontalBox::StaticClass(), TEXT("RuntimeDockSpaceTargetRow"));
     TargetRow->SetVisibility(ESlateVisibility::SelfHitTestInvisible);
@@ -1533,6 +1559,12 @@ void UOntoTwinRuntimeDockWidget::NativeTick(
         bSpaceSelectorsDirty = false;
         RefreshSpaceSelector();
     }
+    if (bLevelSelectorDirty)
+    {
+        // Switching waits for the confirmation dialog: show the current level again.
+        bLevelSelectorDirty = false;
+        RefreshLevelSelector();
+    }
     EnvironmentRefreshElapsed += FMath::Max(0.0f, InDeltaTime);
     if (bDockOpen && ActiveTabIndex == 3 && EnvironmentRefreshElapsed >= 0.5f)
     {
@@ -1787,6 +1819,122 @@ void UOntoTwinRuntimeDockWidget::RefreshSpaceCatalog()
     bSpaceSelectorsDirty = true;
 }
 
+void UOntoTwinLevelComboBox::Configure(UOntoTwinRuntimeDockWidget* InOwner)
+{
+    DockOwner = InOwner;
+}
+
+TSharedRef<SWidget> UOntoTwinLevelComboBox::RebuildWidget()
+{
+    TSharedRef<SWidget> Widget = Super::RebuildWidget();
+    MyComboBox->SetMenuPlacement(MenuPlacement_AboveAnchor);
+    return Widget;
+}
+
+void UOntoTwinLevelComboBox::CloseMenu()
+{
+    if (MyComboBox.IsValid()) MyComboBox->SetIsOpen(false);
+}
+
+void UOntoTwinLevelComboBox::OpenMenu()
+{
+    if (MyComboBox.IsValid()) MyComboBox->SetIsOpen(true);
+}
+
+void UOntoTwinRuntimeDockWidget::DebugOpenLevelMenu()
+{
+    if (!LevelSelector) return;
+    HandleDockAction(EOntoTwinRuntimeDockAction::OpenLevelMenu, FString(), INDEX_NONE);
+    LevelSelector->OpenMenu();
+}
+
+TSharedRef<SWidget> UOntoTwinLevelComboBox::HandleGenerateWidget(TSharedPtr<FString> Item) const
+{
+    const int32 Index = Item.IsValid() ? FindOptionIndex(*Item) : INDEX_NONE;
+    const FString Map = MapPackages.IsValidIndex(Index) ? MapPackages[Index] : FString();
+    const TWeakObjectPtr<UOntoTwinRuntimeDockWidget> WeakOwner(DockOwner);
+    const FString Fallback = Item.IsValid() ? *Item : FString();
+    // Bound to the owner so a status answer arriving while the menu is open relabels the row.
+    return SNew(SBox).MinDesiredHeight(32.0f).MinDesiredWidth(300.0f).VAlign(VAlign_Center)
+    [
+        SNew(STextBlock)
+        .Text_Lambda([WeakOwner, Map, Fallback]()
+        {
+            const UOntoTwinRuntimeDockWidget* Owner = WeakOwner.Get();
+            return FText::FromString(Owner && !Map.IsEmpty() ? Owner->LevelOptionLabel(Map) : Fallback);
+        })
+        .Font(FOntoTwinGlassTheme::Font(DockBodyFontSize, false))
+        .ColorAndOpacity(FOntoTwinGlassTheme::PrimaryText())
+        .OverflowPolicy(ETextOverflowPolicy::Ellipsis)
+    ];
+}
+
+void UOntoTwinLevelComboBox::HandleSelectionChanged(TSharedPtr<FString> Item, ESelectInfo::Type SelectionType)
+{
+    Super::HandleSelectionChanged(Item, SelectionType);
+    if (SelectionType == ESelectInfo::Direct || !DockOwner || !Item.IsValid()) return;
+    const int32 Index = FindOptionIndex(*Item);
+    if (MapPackages.IsValidIndex(Index) && !MapPackages[Index].IsEmpty())
+        DockOwner->HandleDockAction(EOntoTwinRuntimeDockAction::SelectLevel, MapPackages[Index], INDEX_NONE);
+}
+
+void UOntoTwinLevelComboBox::HandleOpening()
+{
+    Super::HandleOpening();
+    if (DockOwner) DockOwner->HandleDockAction(EOntoTwinRuntimeDockAction::OpenLevelMenu, FString(), INDEX_NONE);
+}
+
+FString UOntoTwinRuntimeDockWidget::LevelOptionLabel(const FString& MapPackage) const
+{
+    const UOntoTwinLevelSwitchSubsystem* Levels = UOntoTwinLevelSwitchSubsystem::Get(this);
+    if (!Levels) return MapPackage;
+    for (const FOntoTwinLevelOption& Option : Levels->GetOptions())
+    {
+        if (Option.Level.MapPackage != MapPackage) continue;
+        FString State;
+        switch (Option.State)
+        {
+        case EOntoTwinLevelBindingState::Bound:
+            State = TEXT("数据集：") + (Option.ProjectName.IsEmpty() ? FString(TEXT("已绑定")) : Option.ProjectName);
+            break;
+        case EOntoTwinLevelBindingState::Unbound: State = TEXT("未绑定"); break;
+        case EOntoTwinLevelBindingState::Querying: State = TEXT("查询中…"); break;
+        default: State = TEXT("状态未知"); break;
+        }
+        return Option.Level.DisplayName + TEXT("  ·  ") + State;
+    }
+    return MapPackage;
+}
+
+void UOntoTwinRuntimeDockWidget::RefreshLevelSelector()
+{
+    const UOntoTwinLevelSwitchSubsystem* Levels = UOntoTwinLevelSwitchSubsystem::Get(this);
+    if (!LevelSelector || !Levels) return;
+    LevelSelector->CloseMenu();
+    LevelSelector->ClearOptions();
+    LevelSelector->MapPackages.Reset();
+    int32 SelectedIndex = INDEX_NONE;
+    for (const FOntoTwinLevelOption& Option : Levels->GetOptions())
+    {
+        FString Name = Option.Level.DisplayName;
+        const FString BaseName = Name;
+        int32 Suffix = 2;
+        while (LevelSelector->FindOptionIndex(Name) != INDEX_NONE)
+            Name = FString::Printf(TEXT("%s (%d)"), *BaseName, Suffix++);
+        LevelSelector->AddOption(Name);
+        LevelSelector->MapPackages.Add(Option.Level.MapPackage);
+        if (Option.bCurrent) SelectedIndex = LevelSelector->MapPackages.Num() - 1;
+    }
+    // A level that is not in the list (e.g. started directly) shows a prompt.
+    if (SelectedIndex == INDEX_NONE)
+    {
+        LevelSelector->AddOption(TEXT("选择关卡"));
+        LevelSelector->MapPackages.Add(FString());
+        SelectedIndex = LevelSelector->MapPackages.Num() - 1;
+    }
+    LevelSelector->SetSelectedIndex(SelectedIndex);
+}
+
 void UOntoTwinRuntimeDockWidget::RefreshSpaceSelector()
 {
     if (!SpaceSelectorsHost) return;
@@ -1846,7 +1994,13 @@ void UOntoTwinRuntimeDockWidget::RefreshSpaceSelector()
 void UOntoTwinRuntimeDockWidget::UpdateSpaceSummary()
 {
     // Browsing a target never changes the committed current location.
-    const FString Current = TEXT("当前位置：") + JoinPathNames(CurrentZonePath, ZoneIds, ZoneNames);
+    FString Current = TEXT("当前位置：") + JoinPathNames(CurrentZonePath, ZoneIds, ZoneNames);
+    if (LevelSelector)
+    {
+        if (const UOntoTwinLevelSwitchSubsystem* Levels = UOntoTwinLevelSwitchSubsystem::Get(this))
+            Current = TEXT("当前位置：") + Levels->CurrentLevelDisplayName() + TEXT("  /  ")
+                + JoinPathNames(CurrentZonePath, ZoneIds, ZoneNames);
+    }
     if (SpaceBreadcrumb) SpaceBreadcrumb->SetText(FText::FromString(Current));
     if (EnterSpaceButton)
     {
@@ -2171,6 +2325,13 @@ void UOntoTwinRuntimeDockWidget::HandleDockAction(
     case EOntoTwinRuntimeDockAction::TabSpace:
         SetActiveTab(1);
         return;
+    case EOntoTwinRuntimeDockAction::OpenLevelMenu:
+        if (UOntoTwinLevelSwitchSubsystem* Levels = UOntoTwinLevelSwitchSubsystem::Get(this)) Levels->RefreshStatuses();
+        return;
+    case EOntoTwinRuntimeDockAction::SelectLevel:
+        bLevelSelectorDirty = true;  // rebuild after this Slate callback returns
+        if (UOntoTwinLevelSwitchSubsystem* Levels = UOntoTwinLevelSwitchSubsystem::Get(this)) Levels->RequestSwitch(Payload);
+        return;
     case EOntoTwinRuntimeDockAction::TabBusiness:
         SetActiveTab(2);
         return;
@@ -2311,6 +2472,61 @@ static FAutoConsoleCommandWithWorldAndArgs GDockEnvironmentDemoCommand(
                 case 7: Shot(TEXT("dock_roaming.png")); break;
                 case 8: Dock->HandleDockAction(EOntoTwinRuntimeDockAction::TabBusiness, FString(), INDEX_NONE); break;
                 case 9: Shot(TEXT("dock_business.png")); break;
+                default:
+                    if (bQuit) GEngine->Exec(DemoWorld, TEXT("quit"));
+                    return false;
+                }
+                return true;
+            }));
+    }));
+
+// NEW-14 developer check: the 「空间」tab with the level row, the open level
+// dropdown with binding states, and the confirmation / missing-map dialogs.
+// Screenshots with UI under Saved/Screenshots/NEW14/; optional "quit".
+static FAutoConsoleCommandWithWorldAndArgs GDockLevelDemoCommand(
+    TEXT("ot.Dock.LevelDemo"),
+    TEXT("Open the Space tab, the level dropdown and the switch dialogs, saving screenshots"),
+    FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
+    {
+        const bool bQuit = Args.Contains(TEXT("quit"));
+        const FString Missing = Args.Num() > 0 && Args[0] != TEXT("quit") ? Args[0] : FString();
+        const TWeakObjectPtr<UWorld> WeakWorld(World);
+        TSharedRef<int32> Step = MakeShared<int32>(0);
+        TSharedRef<float> Elapsed = MakeShared<float>(0.0f);
+        FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda(
+            [WeakWorld, bQuit, Missing, Step, Elapsed](float DeltaTime)
+            {
+                UWorld* DemoWorld = WeakWorld.Get();
+                if (!DemoWorld) return false;
+                *Elapsed += DeltaTime;
+                if (*Elapsed < 2.0f) return true;
+                *Elapsed = 0.0f;
+                UOntoTwinRuntimeDockWidget* Dock = nullptr;
+                for (TObjectIterator<UOntoTwinRuntimeDockWidget> It; It; ++It)
+                {
+                    if (It->GetWorld() == DemoWorld) Dock = *It;
+                }
+                UOntoTwinLevelSwitchSubsystem* Levels = UOntoTwinLevelSwitchSubsystem::Get(DemoWorld);
+                if (!Dock || !Levels) return true;
+                const auto Shot = [](const TCHAR* Name)
+                {
+                    FScreenshotRequest::RequestScreenshot(
+                        FPaths::ProjectSavedDir() / TEXT("Screenshots/NEW14") / Name, true, false);
+                };
+                TArray<FOntoTwinLevelOption> Options = Levels->GetOptions();
+                const FOntoTwinLevelOption* Other = Options.FindByPredicate(
+                    [](const FOntoTwinLevelOption& Option) { return !Option.bCurrent; });
+                switch ((*Step)++)
+                {
+                case 0: Dock->SetDockOpen(true); Dock->HandleDockAction(EOntoTwinRuntimeDockAction::TabSpace, FString(), INDEX_NONE); break;
+                case 1: Shot(TEXT("dock_space_levels.png")); break;
+                case 2: Dock->DebugOpenLevelMenu(); break;
+                case 3: Shot(TEXT("dock_level_menu.png")); break;
+                case 4: if (Other) Dock->HandleDockAction(EOntoTwinRuntimeDockAction::SelectLevel, Other->Level.MapPackage, INDEX_NONE); break;
+                case 5: Shot(TEXT("dialog_confirm.png")); break;
+                case 6: Levels->DismissDialog(); if (!Missing.IsEmpty()) Levels->RequestSwitch(Missing); break;
+                case 7: if (!Missing.IsEmpty()) Shot(TEXT("dialog_missing_map.png")); break;
+                case 8: Levels->DismissDialog(); break;
                 default:
                     if (bQuit) GEngine->Exec(DemoWorld, TEXT("quit"));
                     return false;

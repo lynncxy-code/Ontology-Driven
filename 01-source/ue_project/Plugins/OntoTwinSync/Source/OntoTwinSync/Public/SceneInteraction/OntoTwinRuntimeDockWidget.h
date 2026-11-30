@@ -73,6 +73,8 @@ enum class EOntoTwinRuntimeDockAction : uint8
     RestoreWebLighting,
     SelectZone,
     EnterZone,
+    OpenLevelMenu,
+    SelectLevel,
     OpenBusiness,
     ScopeAll,
     ScopeCurrent,
@@ -133,6 +135,26 @@ private:
     int32 Depth = 0;
 };
 
+/** 4.7 NEW-14: level dropdown; each row shows the display name and live binding state. */
+UCLASS()
+class ONTOTWINSYNC_API UOntoTwinLevelComboBox : public UComboBoxString
+{
+    GENERATED_BODY()
+public:
+    void Configure(UOntoTwinRuntimeDockWidget* InOwner);
+    void CloseMenu();
+    void OpenMenu();
+    TArray<FString> MapPackages;
+protected:
+    virtual TSharedRef<SWidget> RebuildWidget() override;
+    virtual TSharedRef<SWidget> HandleGenerateWidget(TSharedPtr<FString> Item) const override;
+    virtual void HandleSelectionChanged(TSharedPtr<FString> Item, ESelectInfo::Type SelectionType) override;
+    virtual void HandleOpening() override;
+private:
+    UPROPERTY()
+    UOntoTwinRuntimeDockWidget* DockOwner = nullptr;
+};
+
 /**
  * Screen-space runtime Dock. All tabs live in one switcher whose height follows
  * the active tab's content (see the sizing rule in the .cpp), while a single
@@ -151,6 +173,10 @@ public:
         EOntoTwinRuntimeDockAction Action,
         const FString& Payload,
         int32 Depth);
+    /** Live dropdown label: "标准厂房 · 数据集：xx" / "· 未绑定" / "· 状态未知". */
+    FString LevelOptionLabel(const FString& MapPackage) const;
+    /** Developer screenshots only (ot.Dock.LevelDemo). */
+    void DebugOpenLevelMenu();
 
 protected:
     virtual TSharedRef<SWidget> RebuildWidget() override;
@@ -232,6 +258,11 @@ private:
 
     UPROPERTY()
     UOntoTwinRuntimeDockButton* EnterSpaceButton = nullptr;
+
+    // 4.7 NEW-14: the level row exists only when project settings list levels.
+    UPROPERTY()
+    UOntoTwinLevelComboBox* LevelSelector = nullptr;
+    bool bLevelSelectorDirty = false;
 
     UPROPERTY()
     UVerticalBox* BusinessList = nullptr;
@@ -322,6 +353,7 @@ private:
     USizeBox* WrapSpaceControl(UWidget* Control);
     void UpdateSpaceSummary();
     void RefreshSpaceSelector();
+    void RefreshLevelSelector();
     void BuildBusinessPanel();
     void BuildRoamingPanel();
     void BuildEnvironmentPanel();

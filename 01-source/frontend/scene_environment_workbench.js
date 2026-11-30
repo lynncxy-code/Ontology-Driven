@@ -2,7 +2,7 @@
   "use strict";
 
   // 4.7 NEW-15 环境 · 全局灯光。网页只存“要求的值”；UE 每 2 秒回报实际生效情况。
-  const { reactive, computed, onMounted, onBeforeUnmount, watch } = Vue;
+  const { reactive, ref, computed, onMounted, onBeforeUnmount, watch } = Vue;
   const clone = value => JSON.parse(JSON.stringify(value));
   // 每个灯光方案各记一套参数（产品 2026-11-29 决定）：切换方案时滑块显示该方案自己的数值。
   const PRESET_IDS = ["level_default", "day", "dusk", "night", "showcase"];
@@ -37,9 +37,29 @@
     template: `
       <div class="env-console">
         <header class="env-topbar">
-          <span class="env-eyebrow">全局灯光
-            <span class="env-tip" tabindex="0" data-tip="保存后 UE 约 1 秒内生效。UE 的 Tab 面板里也能临时切换方案，但不会保存。">?</span>
-          </span>
+          <div class="env-title-row">
+            <span class="env-eyebrow">全局灯光
+              <span class="env-tip" tabindex="0" data-tip="保存后 UE 约 1 秒内生效。UE 的 Tab 面板里也能临时切换方案，但不会保存。">?</span>
+            </span>
+            <div v-if="ueReady" class="env-ue">
+              <button type="button" class="env-ue-chip" :aria-expanded="ueOpen" @click="ueOpen=!ueOpen">
+                <span class="dot" :class="ueDot"></span>{{ ueChipText }}
+              </button>
+              <div v-if="ueOpen" class="env-ue-pop">
+                <p class="env-ue-summary">{{ summaryText }}</p>
+                <ul v-if="state.runtime.clients.length" class="env-clients">
+                  <li v-for="(item,index) in state.runtime.clients" :key="item.run_id||'legacy'">
+                    <span class="dot" :class="clientDot(item)"></span>
+                    <div class="env-client-body">
+                      <strong>第 {{ index+1 }} 台{{ item.ue_project_name ? ' · '+item.ue_project_name : '' }}</strong>
+                      <span>{{ clientLine(item) }}</span>
+                      <span v-if="item.missing_targets.length" class="env-muted">缺：{{ item.missing_targets.map(targetLabel).join('、') }}，其余照常生效</span>
+                    </div>
+                  </li>
+                </ul>
+              </div>
+            </div>
+          </div>
           <div class="env-actions">
             <span class="env-save-state" :class="{dirty}">{{ dirty ? dirtyText : '已保存' }}</span>
             <span class="env-revision">版本 {{ state.revision }}</span>
@@ -53,8 +73,11 @@
           <p>{{ state.loadError }}</p>
           <button class="btn btn-sm" @click="load">重新读取</button>
         </div>
-        <div v-else class="env-grid">
+        <div v-else class="env-body">
           <section class="env-card">
+            <div v-if="state.runtime.baked_lighting" class="env-warn">灯光含烘焙，部分效果不生效
+              <span class="env-tip" tabindex="0" data-tip="主太阳是静态或固定光源，光影提前“画”在了模型上，切夜晚或关阴影时可能残留亮面。">?</span>
+            </div>
             <h2 class="env-card-title">灯光方案</h2>
             <div class="env-presets" role="radiogroup" aria-label="灯光方案">
               <button v-for="item in state.options.presets" :key="item.id" type="button" role="radio"
@@ -93,30 +116,12 @@
                 :min="state.options.color_shift[0]" :max="state.options.color_shift[1]">
               <div class="env-scale"><span>冷</span><span>暖</span></div>
             </div>
-            <label class="env-check"><input type="checkbox" v-model="current.shadows">主太阳阴影</label>
+            <div class="env-check-row">
+              <label class="env-check"><input type="checkbox" v-model="current.shadows">主太阳阴影</label>
+              <span class="env-tip" tabindex="0" data-tip="关卡里主太阳是否投射阴影。关掉可减轻杂乱阴影；打开时保持关卡和方案本来的阴影。">?</span>
+            </div>
           </section>
 
-          <section class="env-card">
-            <div class="env-card-head">
-              <h2 class="env-card-title">UE 生效情况
-                <span class="env-tip" tabindex="0" data-tip="每台连着这个数据集的 UE 实际在用的灯光，每 3 秒刷新。">?</span>
-              </h2>
-            </div>
-            <p class="env-summary">{{ summaryText }}</p>
-            <div v-if="state.runtime.baked_lighting" class="env-warn">灯光含烘焙，部分效果不生效
-              <span class="env-tip" tabindex="0" data-tip="主太阳是静态或固定光源，光影提前“画”在了模型上，切夜晚或关阴影时可能残留亮面。">?</span>
-            </div>
-            <ul v-if="state.runtime.clients.length" class="env-clients">
-              <li v-for="(item,index) in state.runtime.clients" :key="item.run_id||'legacy'">
-                <span class="dot" :class="clientDot(item)"></span>
-                <div class="env-client-body">
-                  <strong>第 {{ index+1 }} 台{{ item.ue_project_name ? ' · '+item.ue_project_name : '' }}</strong>
-                  <span>{{ clientLine(item) }}</span>
-                  <span v-if="item.missing_targets.length" class="env-muted env-has-tip" data-tip="关卡里没有这些对象，其余部分照常生效。">缺：{{ item.missing_targets.map(targetLabel).join('、') }}</span>
-                </div>
-              </li>
-            </ul>
-          </section>
         </div>
       </div>`,
     setup(_, { emit }) {
@@ -132,6 +137,14 @@
       const same = (a, b) => a.preset === b.preset
         && PRESET_IDS.every(id => sameAdjustment(a.adjustments[id], b.adjustments[id]));
       const dirty = computed(() => !state.loading && !same(draft, state.saved));
+      const ueOpen = ref(false);
+      const ueReady = computed(() => !state.loading && !state.loadError);
+      const ueChipText = computed(() => {
+        const runtime = state.runtime;
+        if (!runtime.online_count) return "UE 未连接";
+        return runtime.temporary_count ? `${runtime.online_count} 台 UE · ${runtime.temporary_count} 台临时切换` : `${runtime.online_count} 台 UE 在线`;
+      });
+      const ueDot = computed(() => !state.runtime.online_count ? "dot-muted" : (state.runtime.temporary_count ? "dot-warn" : "dot-ok"));
       const current = computed(() => draft.adjustments[draft.preset]);
       const presetUnsaved = id => !sameAdjustment(draft.adjustments[id], state.saved.adjustments[id]);
       const presetTuned = id => !sameAdjustment(draft.adjustments[id], NEUTRAL());
@@ -228,10 +241,12 @@
         } finally { state.saving = false; }
       }
 
-      onMounted(async () => { await load(); timer = setInterval(pollStatus, STATUS_POLL_MS); });
-      onBeforeUnmount(() => { if (timer) clearInterval(timer); });
+      // 点浮层外任意处收起 UE 生效情况。
+      const closeUe = event => { if (ueOpen.value && !event.target.closest?.(".env-ue")) ueOpen.value = false; };
+      onMounted(async () => { document.addEventListener?.("click", closeUe); await load(); timer = setInterval(pollStatus, STATUS_POLL_MS); });
+      onBeforeUnmount(() => { document.removeEventListener?.("click", closeUe); if (timer) clearInterval(timer); });
 
-      return { state, draft, current, dirty, dirtyText, isDefault, colorLabel, summaryText, presetHint, presetLabel,
+      return { state, draft, current, dirty, ueOpen, ueReady, ueChipText, ueDot, dirtyText, isDefault, colorLabel, summaryText, presetHint, presetLabel,
         presetUnsaved, presetTuned, targetLabel, signed, clientLine, clientDot, load, save, resetDraft, resetCurrent };
     },
   };

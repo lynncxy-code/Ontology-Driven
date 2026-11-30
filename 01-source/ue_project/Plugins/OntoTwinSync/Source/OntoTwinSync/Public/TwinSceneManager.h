@@ -41,11 +41,13 @@ class UMediaTexture;
 class UOntoTwinRuntimeEditorPanel;
 class UOntoTwinOverlayWidget;
 class UOntoTwinModelLoadingWidget;
+class UOntoTwinLevelStatusBannerWidget;
 class UTwinInteractionManagerComponent;
 class UOntoTwinWebInteractionComponent;
 class UOntoTwinUEAssetCatalogSyncComponent;
 class IOntoTwinRealtimeStreamProvider;
 enum class EOntoTwinOverlayMediaAction : uint8;
+enum class EOntoTwinLevelBannerKind : uint8;
 
 UENUM(BlueprintType)
 enum class EOntoTwinRuntimeAccessState : uint8
@@ -398,6 +400,9 @@ public:
     bool IsRuntimeWallSnapEnabled() const { return bEnableWallSnap; }
     bool IsRuntimeGridSnapEnabled() const { return bEnableGridSnap; }
     bool IsRuntimeEditModeActive() const { return bRuntimeEditMode; }
+    bool IsRuntimeProjectBound() const { return bRuntimeProjectBound; }
+    const FString& GetBoundProjectId() const { return BoundProjectId; }
+    const FString& GetRuntimeBindingMode() const { return RuntimeBindingMode; }
 
     /** 共享选择入口：人物模块只产生选择事件，Overlay 仍负责内容与 Widget 生命周期。 */
     void SelectOverlayFromSceneInteraction(ATwinInstance* Instance);
@@ -521,6 +526,14 @@ private:
 
     UPROPERTY(Transient)
     UOntoTwinModelLoadingWidget* ModelLoadingWidget = nullptr;
+
+    UPROPERTY(Transient)
+    UOntoTwinLevelStatusBannerWidget* LevelStatusBannerWidget = nullptr;
+
+    /** 首轮绑定核对为未绑定或后端暂不可达时释放全屏加载遮罩，仅保留顶部轻量胶囊提示。 */
+    bool bStartupLoadingSuspended = false;
+    bool bLevelStatusBannerDismissedByUser = false;
+    uint8 LastLevelBannerKind = 0;
 
     FTimerHandle ModelLoadingDismissTimer;
 
@@ -813,6 +826,10 @@ private:
     void CompleteInitialModelBaseline(int32 Total);
     void FailInitialModelBaseline(const FString& Detail);
     void DismissModelLoadingWidget();
+    void UpdateLevelStatusBanner(EOntoTwinLevelBannerKind Kind, const FString& Message);
+    void DismissLevelStatusBanner();
+    void EnterStandaloneLevelReadyState(EOntoTwinLevelBannerKind Kind, const FString& Message);
+    void ResumeBoundDatasetLoading();
 
     /** HTTP 响应回调 */
     void OnPollResponse(FHttpRequestPtr HttpRequest, FHttpResponsePtr Response, bool bWasSuccessful);
@@ -914,6 +931,7 @@ private:
     friend class FCheckStandardSceneEdits;
     friend class FCheckLiveLocalModel;
     friend class FCheckPlacementControls;
+    friend class FOntoTwinUnboundLevelStandaloneTest;
     void ExitRuntimeEditMode();
     bool StartRuntimeEditorCamera(APlayerController* PlayerController, const FTransform& CameraTransform, float Fov);
     void StopRuntimeEditorCamera(APlayerController* PlayerController);

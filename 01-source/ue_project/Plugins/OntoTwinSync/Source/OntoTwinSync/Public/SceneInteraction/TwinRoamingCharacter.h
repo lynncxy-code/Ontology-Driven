@@ -43,6 +43,7 @@ public:
     UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Roaming")
     UTwinCameraModeComponent* CameraMode;
 
+    static bool ValidateCharacterAsset(const UTwinCharacterAsset* Asset, FString& OutError);
     bool ApplyCharacterAsset(UTwinCharacterAsset* Asset, FString& OutError);
     void ApplyMovementSettings(const FTwinRoamingMovementSettings& Settings);
     void ApplyNearCameraSettings(const FTwinNearCameraSettings& Settings);

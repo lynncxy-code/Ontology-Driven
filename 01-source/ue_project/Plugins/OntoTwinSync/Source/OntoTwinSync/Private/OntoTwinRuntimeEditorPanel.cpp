@@ -293,6 +293,16 @@ FReply UOntoTwinRuntimeEditorPanel::NativeOnKeyDown(
             return FReply::Handled();
         }
     }
+    if (SceneManager && InKeyEvent.GetKey() == SceneManager->RuntimeEditorToggleKey && !IsConfirmationOpen())
+    {
+        SceneManager->ToggleRuntimeEditMode();
+        return FReply::Handled();
+    }
+    if (SceneManager && InKeyEvent.GetKey() == EKeys::F7)
+    {
+        SceneManager->RequestRoamingAfterRuntimeEdit();
+        return FReply::Handled();
+    }
     if (InKeyEvent.GetKey() == EKeys::Escape && IsConfirmationOpen())
     {
         if (PlacementFormHost && PlacementFormHost->IsVisible() && SceneManager)

@@ -151,6 +151,10 @@ public:
         EOntoTwinRuntimeDockAction Action,
         const FString& Payload,
         int32 Depth);
+    /** 4.7 NEW-16: the current position when it is a lowest-level zone, else empty. */
+    FString GetCurrentLeafZoneId() const;
+    /** Lowest-level zones with readable paths such as "2楼 / 会议室". */
+    void GetLeafZones(TArray<FString>& OutIds, TArray<FString>& OutPaths) const;
 
 protected:
     virtual TSharedRef<SWidget> RebuildWidget() override;

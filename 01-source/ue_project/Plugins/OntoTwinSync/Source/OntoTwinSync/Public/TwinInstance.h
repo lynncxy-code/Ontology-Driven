@@ -245,6 +245,13 @@ public:
     FBox GetRepresentationWorldBounds(bool bIncludeNonColliding = true) const;
     bool InitializePlacementPreview(const FString& ModelKey);
 
+    /** 4.7 NEW-16: this instance is a placed light (bulb icon + light, no model). */
+    void PrepareAsPlacedLight();
+    bool IsPlacedLight() const { return PlacedLight != nullptr; }
+    class UOntoTwinPlacedLightComponent* GetPlacedLight() const { return PlacedLight; }
+    /** The bulb icon is visible and clickable only in F10; at runtime only the light shows. */
+    void SetPlacedLightEditorVisible(bool bVisible);
+
     /** 当前主表现转换到 TwinInstance 局部空间后的包围盒。 */
     bool GetRepresentationLocalBounds(FBox& OutLocalBounds) const;
 
@@ -313,6 +320,9 @@ protected:
     /** 网格体组件 */
     UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="孪生体", meta=(AllowPrivateAccess="true"))
     UStaticMeshComponent* MeshComponent = nullptr;
+
+    UPROPERTY(Transient)
+    class UOntoTwinPlacedLightComponent* PlacedLight = nullptr;
 
     /** 直接绑定 SkeletalMesh 时使用；不自动推断动画。 */
     UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="孪生体", meta=(AllowPrivateAccess="true"))

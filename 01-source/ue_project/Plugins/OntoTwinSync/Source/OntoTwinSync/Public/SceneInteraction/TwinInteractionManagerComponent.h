@@ -47,6 +47,8 @@ public:
     friend class FOntoTwinStartupPawnProtectionTest;
 #endif
     UTwinInteractionManagerComponent();
+    /** 4.7 NEW-16: the Tab panel knows the current room and the zone tree. */
+    class UOntoTwinRuntimeDockWidget* GetRuntimeDock() const { return RuntimeDock; }
 
     virtual void BeginPlay() override;
     virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;

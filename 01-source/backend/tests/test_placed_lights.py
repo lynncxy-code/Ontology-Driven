@@ -238,3 +238,42 @@ def test_lights_stay_out_of_device_lists_business_views_and_exports(client, boun
     assert not any(iid in path for path in paths)
     listed = next(item for item in bound.list_projects() if item["id"] == "p_test")
     assert listed["instance_count"] == 1  # the device, not the light
+
+
+def test_dataset_export_import_keeps_lights_without_warnings(bound, tmp_path):
+    from uuid import uuid4 as new_id
+    from dataset_package.service import DatasetPackageService
+    from project_store import ProjectStore
+    from scene_presentation.placed_lights import create_light
+
+    def seed(project):
+        create_light(project, {}, new_id(), "spot", {"x": 1, "y": 2, "z": 300}, {"x": 0, "y": -90, "z": 0}, "meeting")
+        project["instances"][next(iter(k for k in project["instances"] if k.startswith("light-")))][
+            "render_config"]["light"]["cast_shadows"] = True
+        project.setdefault("scene_interactions", {})["environment"] = {
+            "revision": 1, "placed_light_limits": {"max_lights": 100, "max_shadowed": 8}}
+
+    bound.transact_project("p_test", seed)
+    from tests.test_dataset_package import graph_dataset
+    bound.set_dataset({"graph_data": graph_dataset("p_test", "测试厂")["graph_data"]})
+    from dataset_package.service import DatasetPackageError
+    try:
+        package, _, manifest = DatasetPackageService(bound, asset_root=str(tmp_path / "assets")).export_package(
+            "p_test", data_only=True)
+    except DatasetPackageError as exc:
+        raise AssertionError(exc.details)
+    assert not [ref for ref in manifest["resource_references"] if "light-" in ref.get("path", "")]
+    target = ProjectStore(str(tmp_path / "target"), str(tmp_path / "target-active.json"))
+    target.create_project("Other", project_id="other")
+    importer = DatasetPackageService(target, dataset_names=lambda: ["Other"], asset_root=str(tmp_path / "t-assets"))
+    report = importer.preflight(package)
+    assert report["can_import"], report["blockers"]
+    result = importer.import_package(package, "测试厂（副本）")
+    imported = target.read_project(result["project_id"])
+    lights = [rec for rec in imported["instances"].values() if rec.get("object_type_rid") == TYPE_RID]
+    assert len(lights) == 1
+    assert lights[0]["render_config"]["light"]["light_type"] == "spot"
+    assert lights[0]["render_config"]["light"]["cast_shadows"] is True
+    assert lights[0]["zone_id"] == "meeting"
+    assert imported["object_types"][TYPE_RID]["injected_interfaces"] == ["I3D_Spatial"]
+    assert imported["scene_interactions"]["environment"]["placed_light_limits"] == {"max_lights": 100, "max_shadowed": 8}

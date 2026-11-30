@@ -74,9 +74,18 @@ if (-not (Test-Path -LiteralPath $pluginSource -PathType Container)) { throw "�
 if (-not (Test-Path -LiteralPath $pluginTargetRoot -PathType Container)) { New-Item -ItemType Directory -Path $pluginTargetRoot | Out-Null }
 $existing = Get-Item -LiteralPath $pluginTarget -Force -ErrorAction SilentlyContinue
 if ($null -ne $existing -and $existing.LinkType) { throw "目标 OntoTwinSync 是 Junction/符号链接；请先确认是否要切换为独立插件副本：$pluginTarget" }
+$configDir = Join-Path $projectRoot "Config"
+$gameIni = Join-Path $configDir "DefaultGame.ini"
+foreach ($cfgPath in @($configDir, $gameIni)) {
+    $cfgItem = Get-Item -LiteralPath $cfgPath -Force -ErrorAction SilentlyContinue
+    if ($null -ne $cfgItem -and ($cfgItem.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw "目标配置路径是目录或文件链接，停止修改：$cfgPath" }
+}
 $uprojectBackup = Join-Path $backupRoot ([IO.Path]::GetFileName($projectFile))
 New-Item -ItemType Directory -Path $backupRoot -Force | Out-Null
 Copy-Item -LiteralPath $projectFile -Destination $uprojectBackup -Force
+if (Test-Path -LiteralPath $gameIni -PathType Leaf) {
+    Copy-Item -LiteralPath $gameIni -Destination (Join-Path $backupRoot "DefaultGame.ini") -Force
+}
 if ($null -ne $existing) { Move-Item -LiteralPath $pluginTarget -Destination (Join-Path $backupRoot "OntoTwinSync") }
 Copy-Item -LiteralPath $pluginSource -Destination $pluginTarget -Recurse
 
@@ -102,6 +111,47 @@ foreach ($name in @("OntoTwinSync", "glTFRuntime")) {
 }
 $json.Plugins = $plugins
 $json | ConvertTo-Json -Depth 100 | Set-Content -LiteralPath $projectFile -Encoding UTF8
+
+function Set-DefaultWebUIUnlicensedSetting([string]$IniPath) {
+    $sectionName = '/Script/WebUI.WebInterfaceSettings'
+    $raw = if (Test-Path -LiteralPath $IniPath -PathType Leaf) { [IO.File]::ReadAllText($IniPath, [Text.Encoding]::UTF8) } else { '' }
+    $nl = if ($raw.Contains("`r`n") -or $raw.Length -eq 0) { "`r`n" } else { "`n" }
+    $lines = if ($raw.Length -gt 0) { @($raw -split "\r?\n", -1) } else { @() }
+    $inTarget = $false
+    $firstSectionIdx = -1
+    $alreadyConfigured = $false
+    for ($i = 0; $i -lt $lines.Count; $i++) {
+        $trimmed = $lines[$i].Trim()
+        if ($trimmed.Length -eq 0 -or $trimmed.StartsWith(';') -or $trimmed.StartsWith('#')) { continue }
+        if ($trimmed.StartsWith('[') -and $trimmed.EndsWith(']')) {
+            $sec = $trimmed.Substring(1, $trimmed.Length - 2).Trim()
+            $inTarget = $sec.Equals($sectionName, [StringComparison]::OrdinalIgnoreCase)
+            if ($inTarget -and $firstSectionIdx -lt 0) { $firstSectionIdx = $i }
+            continue
+        }
+        if ($inTarget -and $trimmed.Contains('=')) {
+            $eq = $trimmed.IndexOf('=')
+            $k = $trimmed.Substring(0, $eq).Trim()
+            $v = $trimmed.Substring($eq + 1).Trim().Trim('"')
+            if ($k.Equals('bForceDisableAcceleratedPaint', [StringComparison]::OrdinalIgnoreCase)) { $alreadyConfigured = $true; break }
+            if ($k.Equals('LicenseKey', [StringComparison]::OrdinalIgnoreCase) -and $v.Length -gt 0) { $alreadyConfigured = $true; break }
+        }
+    }
+    if ($alreadyConfigured) { return }
+    New-Item -ItemType Directory -Path (Split-Path -Parent $IniPath) -Force | Out-Null
+    if ($firstSectionIdx -ge 0) {
+        $before = $lines[0..$firstSectionIdx]
+        $after = if ($firstSectionIdx + 1 -lt $lines.Count) { $lines[($firstSectionIdx + 1)..($lines.Count - 1)] } else { @() }
+        $updated = (@($before) + @('bForceDisableAcceleratedPaint=True') + @($after)) -join $nl
+    } elseif ($raw.Trim().Length -eq 0) {
+        $updated = "[$sectionName]$nl" + "bForceDisableAcceleratedPaint=True$nl"
+    } else {
+        $trimmedEnd = $raw.TrimEnd("`r", "`n")
+        $updated = "$trimmedEnd$nl$nl[$sectionName]$nl" + "bForceDisableAcceleratedPaint=True$nl"
+    }
+    [IO.File]::WriteAllText($IniPath, $updated, (New-Object Text.UTF8Encoding($false)))
+}
+Set-DefaultWebUIUnlicensedSetting $gameIni
 
 $descriptor = Get-Content (Join-Path $pluginTarget "OntoTwinSync.uplugin") -Raw -Encoding UTF8 | ConvertFrom-Json
 Write-Host "已接入 OntoTwinSync $($descriptor.VersionName)" -ForegroundColor Green

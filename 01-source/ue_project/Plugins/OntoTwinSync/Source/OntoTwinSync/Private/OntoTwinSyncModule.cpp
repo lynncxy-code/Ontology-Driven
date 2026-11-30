@@ -7,6 +7,7 @@
 #include "GameDelegates.h"
 #include "UI/OntoTwinGlassRenderer.h"
 #include "ScenePresentation/OntoTwinLevelSwitchSettings.h"
+#include "WebInteraction/OntoTwinWebUIConfig.h"
 
 namespace
 {
@@ -61,6 +62,7 @@ public:
 		// Slate creates configured processors during pre-world initialization, so reserve the slot now.
 		FOntoTwinGlassRenderer::ConfigureSlatePostBuffer();
 #if WITH_EDITOR
+		OntoTwinWebUIConfig::EnsureProjectDefaultGameIniConfigured();
 		// Assets loaded by path at runtime are invisible to the cooker; list them explicitly.
 		CookHandle = FGameDelegates::Get().GetModifyCookDelegate().AddLambda(
 			[](TConstArrayView<const ITargetPlatform*>, TArray<FName>& Packages, TArray<FName>&)

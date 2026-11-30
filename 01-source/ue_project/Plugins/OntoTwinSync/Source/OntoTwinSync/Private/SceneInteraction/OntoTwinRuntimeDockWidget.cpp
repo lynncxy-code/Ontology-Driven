@@ -28,6 +28,11 @@
 #include "Components/VerticalBox.h"
 #include "Components/VerticalBoxSlot.h"
 #include "Components/WidgetSwitcher.h"
+#include "Components/WrapBox.h"
+#include "Components/WrapBoxSlot.h"
+#include "GameFramework/PlayerController.h"
+#include "Input/Events.h"
+#include "Kismet/KismetSystemLibrary.h"
 #include "Rendering/DrawElements.h"
 #include "Styling/CoreStyle.h"
 
@@ -53,6 +58,16 @@ constexpr float DrawerReduceMotionDuration = 0.12f;
 // Space controls use the same typeface, size, radii and motion as the Dock.
 constexpr float DockBodyFontSize = 10.0f;
 constexpr float SpaceControlHeight = 44.0f;
+// Business tab grid: 4 two-line block cards per row, 2 full rows visible within
+// the 110px business tab height without scrolling; slim scrollbar on overflow.
+constexpr float BusinessGridWrapWidth = 578.0f;
+constexpr float BusinessTileWidth = 139.0f;
+constexpr float BusinessTileHeight = 36.0f;
+constexpr float BusinessTileGapX = 6.0f;
+constexpr float BusinessTileGapY = 5.0f;
+constexpr float ExitButtonWidth = 66.0f;
+constexpr float ExitButtonHeight = 28.0f;
+constexpr float ExitConfirmCardWidth = 304.0f;
 
 FLinearColor InnerFill()
 {
@@ -115,6 +130,129 @@ FButtonStyle BuildTabButtonStyle(const bool bActive)
         .SetHoveredForeground(FSlateColor(FOntoTwinGlassTheme::PrimaryText()))
         .SetPressedForeground(FSlateColor(FOntoTwinGlassTheme::PrimaryText()))
         .SetDisabledForeground(FSlateColor(FOntoTwinGlassTheme::MutedText()));
+}
+
+FButtonStyle BuildExitButtonStyle()
+{
+    FButtonStyle Style = FCoreStyle::Get().GetWidgetStyle<FButtonStyle>(TEXT("Button"));
+    const FSlateColor Foreground(FOntoTwinGlassTheme::PrimaryText());
+    return Style
+        .SetNormal(FSlateRoundedBoxBrush(
+            FLinearColor(0.025f, 0.025f, 0.025f, 0.38f),
+            10.0f,
+            FLinearColor(0.96f, 0.96f, 0.96f, 0.14f),
+            1.0f))
+        .SetHovered(FSlateRoundedBoxBrush(
+            FLinearColor(0.72f, 0.18f, 0.18f, 0.42f),
+            10.0f,
+            FLinearColor(0.95f, 0.45f, 0.45f, 0.55f),
+            1.0f))
+        .SetPressed(FSlateRoundedBoxBrush(
+            FLinearColor(0.78f, 0.20f, 0.20f, 0.58f),
+            10.0f,
+            FLinearColor(1.0f, 0.55f, 0.55f, 0.70f),
+            1.0f))
+        .SetDisabled(FSlateRoundedBoxBrush(
+            FLinearColor(0.04f, 0.04f, 0.04f, 0.22f),
+            10.0f,
+            FLinearColor(0.8f, 0.8f, 0.8f, 0.08f),
+            1.0f))
+        .SetNormalForeground(Foreground)
+        .SetHoveredForeground(Foreground)
+        .SetPressedForeground(Foreground)
+        .SetDisabledForeground(FSlateColor(FOntoTwinGlassTheme::MutedText()))
+        .SetNormalPadding(FMargin(0.0f))
+        .SetPressedPadding(FMargin(0.0f));
+}
+
+FButtonStyle BuildDangerConfirmButtonStyle(const float Radius = 8.0f)
+{
+    FButtonStyle Style = FCoreStyle::Get().GetWidgetStyle<FButtonStyle>(TEXT("Button"));
+    const FSlateColor Foreground(FOntoTwinGlassTheme::PrimaryText());
+    return Style
+        .SetNormal(FSlateRoundedBoxBrush(
+            FLinearColor(0.74f, 0.18f, 0.18f, 0.72f),
+            Radius,
+            FLinearColor(0.98f, 0.52f, 0.52f, 0.55f),
+            1.0f))
+        .SetHovered(FSlateRoundedBoxBrush(
+            FLinearColor(0.84f, 0.22f, 0.22f, 0.86f),
+            Radius,
+            FLinearColor(1.0f, 0.62f, 0.62f, 0.78f),
+            1.0f))
+        .SetPressed(FSlateRoundedBoxBrush(
+            FLinearColor(0.64f, 0.14f, 0.14f, 0.90f),
+            Radius,
+            FLinearColor(1.0f, 0.62f, 0.62f, 0.78f),
+            1.0f))
+        .SetDisabled(FSlateRoundedBoxBrush(
+            FLinearColor(0.32f, 0.12f, 0.12f, 0.35f),
+            Radius,
+            FLinearColor(0.8f, 0.8f, 0.8f, 0.10f),
+            1.0f))
+        .SetNormalForeground(Foreground)
+        .SetHoveredForeground(Foreground)
+        .SetPressedForeground(Foreground)
+        .SetDisabledForeground(FSlateColor(FOntoTwinGlassTheme::MutedText()))
+        .SetNormalPadding(FMargin(0.0f))
+        .SetPressedPadding(FMargin(0.0f));
+}
+
+FButtonStyle BuildBackdropScrimStyle()
+{
+    FButtonStyle Style = FCoreStyle::Get().GetWidgetStyle<FButtonStyle>(TEXT("Button"));
+    const FSlateRoundedBoxBrush Scrim(FLinearColor(0.0f, 0.0f, 0.0f, 0.42f), 0.0f);
+    return Style
+        .SetNormal(Scrim)
+        .SetHovered(Scrim)
+        .SetPressed(Scrim)
+        .SetDisabled(Scrim)
+        .SetNormalPadding(FMargin(0.0f))
+        .SetPressedPadding(FMargin(0.0f));
+}
+
+FButtonStyle BuildBusinessCardStyle()
+{
+    FButtonStyle Style = FCoreStyle::Get().GetWidgetStyle<FButtonStyle>(TEXT("Button"));
+    const FSlateColor Foreground(FOntoTwinGlassTheme::PrimaryText());
+    return Style
+        .SetNormal(FSlateRoundedBoxBrush(
+            FLinearColor(0.11f, 0.11f, 0.11f, 0.42f), 8.0f, CardRim(), 1.0f))
+        .SetHovered(FSlateRoundedBoxBrush(
+            InnerHover(), 8.0f, FOntoTwinGlassTheme::Rim(), 1.0f))
+        .SetPressed(FSlateRoundedBoxBrush(
+            ActiveFill(), 8.0f, FOntoTwinGlassTheme::Rim(), 1.0f))
+        .SetDisabled(FSlateRoundedBoxBrush(
+            FLinearColor(0.05f, 0.05f, 0.05f, 0.22f),
+            8.0f,
+            FLinearColor(0.8f, 0.8f, 0.8f, 0.08f),
+            1.0f))
+        .SetNormalForeground(Foreground)
+        .SetHoveredForeground(Foreground)
+        .SetPressedForeground(Foreground)
+        .SetDisabledForeground(FSlateColor(FOntoTwinGlassTheme::MutedText()))
+        .SetNormalPadding(FMargin(0.0f))
+        .SetPressedPadding(FMargin(0.0f));
+}
+
+FScrollBarStyle BuildSlimScrollBarStyle()
+{
+    const FSlateRoundedBoxBrush ClearTrack(FLinearColor::Transparent, 0.0f);
+    FScrollBarStyle Style = FScrollBarStyle::GetDefault();
+    return Style
+        .SetThickness(5.0f)
+        .SetVerticalBackgroundImage(ClearTrack)
+        .SetVerticalTopSlotImage(ClearTrack)
+        .SetVerticalBottomSlotImage(ClearTrack)
+        .SetHorizontalBackgroundImage(ClearTrack)
+        .SetHorizontalTopSlotImage(ClearTrack)
+        .SetHorizontalBottomSlotImage(ClearTrack)
+        .SetNormalThumbImage(FSlateRoundedBoxBrush(
+            FLinearColor(0.96f, 0.96f, 0.96f, 0.24f), 2.5f))
+        .SetHoveredThumbImage(FSlateRoundedBoxBrush(
+            FLinearColor(0.96f, 0.96f, 0.96f, 0.42f), 2.5f))
+        .SetDraggedThumbImage(FSlateRoundedBoxBrush(
+            FLinearColor(0.96f, 0.96f, 0.96f, 0.56f), 2.5f));
 }
 
 FButtonStyle BuildIconButtonStyle(const bool bActive)
@@ -413,6 +551,10 @@ int32 UOntoTwinRuntimeDockIconWidget::NativePaint(
         Arc(12.0f, 10.0f, 5.5f, -75.0f, 70.0f);
         Draw({P(17.0f, 14.0f), P(14.0f, 15.2f), P(14.5f, 12.0f)});
         break;
+    case EOntoTwinRuntimeDockIcon::Exit:
+        Draw({P(10.0f, 3.2f), P(10.0f, 10.0f)});
+        Arc(10.0f, 11.0f, 5.5f, -52.0f, 232.0f);
+        break;
     }
     return PaintLayer;
 }
@@ -618,6 +760,7 @@ UOverlay* UOntoTwinRuntimeDockWidget::MakeGlassLayers(const FName Name)
 
 void UOntoTwinRuntimeDockWidget::BuildDefaultLayout()
 {
+    SetIsFocusable(true);
     UCanvasPanel* Root = WidgetTree->ConstructWidget<UCanvasPanel>(
         UCanvasPanel::StaticClass(), TEXT("RuntimeDockCanvas"));
     Root->SetVisibility(ESlateVisibility::SelfHitTestInvisible);
@@ -834,6 +977,47 @@ void UOntoTwinRuntimeDockWidget::BuildDefaultLayout()
     SceneEditSlot->SetVerticalAlignment(VAlign_Center);
     SceneEditSlot->SetPadding(FMargin(2.0f, 0.0f));
 
+    USizeBox* ExitBounds = WidgetTree->ConstructWidget<USizeBox>(
+        USizeBox::StaticClass(), TEXT("RuntimeDockExitBounds"));
+    ExitBounds->SetWidthOverride(ExitButtonWidth);
+    ExitBounds->SetHeightOverride(ExitButtonHeight);
+    ExitAppButton = WidgetTree->ConstructWidget<UOntoTwinRuntimeDockButton>(
+        UOntoTwinRuntimeDockButton::StaticClass(), TEXT("RuntimeDockExitApp"));
+    ExitAppButton->Configure(this, EOntoTwinRuntimeDockAction::RequestExit);
+    ExitAppButton->SetStyle(BuildExitButtonStyle());
+    ExitAppButton->SetAccessibleLabel(FText::FromString(TEXT("退出程序")));
+    UHorizontalBox* ExitContent = WidgetTree->ConstructWidget<UHorizontalBox>(
+        UHorizontalBox::StaticClass(), TEXT("RuntimeDockExitContent"));
+    ExitContent->SetVisibility(ESlateVisibility::SelfHitTestInvisible);
+    USizeBox* ExitIconBounds = WidgetTree->ConstructWidget<USizeBox>(
+        USizeBox::StaticClass(), TEXT("RuntimeDockExitIconBounds"));
+    ExitIconBounds->SetWidthOverride(12.0f);
+    ExitIconBounds->SetHeightOverride(12.0f);
+    UOntoTwinRuntimeDockIconWidget* ExitIcon =
+        WidgetTree->ConstructWidget<UOntoTwinRuntimeDockIconWidget>(
+            UOntoTwinRuntimeDockIconWidget::StaticClass(), TEXT("RuntimeDockExitIcon"));
+    ExitIcon->SetIcon(EOntoTwinRuntimeDockIcon::Exit);
+    ExitIconBounds->AddChild(ExitIcon);
+    UHorizontalBoxSlot* ExitIconSlot = ExitContent->AddChildToHorizontalBox(ExitIconBounds);
+    ExitIconSlot->SetVerticalAlignment(VAlign_Center);
+    UTextBlock* ExitLabel = MakeText(
+        TEXT("RuntimeDockExitLabel"), TEXT("退出"), 10.0f, false,
+        FOntoTwinGlassTheme::PrimaryText());
+    UHorizontalBoxSlot* ExitLabelSlot = ExitContent->AddChildToHorizontalBox(ExitLabel);
+    ExitLabelSlot->SetVerticalAlignment(VAlign_Center);
+    ExitLabelSlot->SetPadding(FMargin(4.0f, 0.0f, 0.0f, 0.0f));
+    ExitAppButton->AddChild(ExitContent);
+    if (UButtonSlot* ExitButtonSlot = Cast<UButtonSlot>(ExitContent->Slot))
+    {
+        ExitButtonSlot->SetHorizontalAlignment(HAlign_Center);
+        ExitButtonSlot->SetVerticalAlignment(VAlign_Center);
+        ExitButtonSlot->SetPadding(FMargin(6.0f, 0.0f));
+    }
+    ExitBounds->AddChild(ExitAppButton);
+    UHorizontalBoxSlot* ExitSlot = Header->AddChildToHorizontalBox(ExitBounds);
+    ExitSlot->SetVerticalAlignment(VAlign_Center);
+    ExitSlot->SetPadding(FMargin(8.0f, 0.0f, 0.0f, 0.0f));
+
     USizeBox* SwitcherBounds = WidgetTree->ConstructWidget<USizeBox>(
         USizeBox::StaticClass(), TEXT("RuntimeDockFixedContentBounds"));
     SwitcherBounds->SetHeightOverride(ContentHeight);
@@ -846,10 +1030,144 @@ void UOntoTwinRuntimeDockWidget::BuildDefaultLayout()
     BuildRoamingPanel();
     BuildSpacePanel();
     BuildBusinessPanel();
+    BuildExitConfirmOverlay(Root);
 
     SetActiveTab(0);
     DockShell->SetVisibility(ESlateVisibility::Collapsed);
     DockTrigger->SetVisibility(ESlateVisibility::SelfHitTestInvisible);
+}
+
+void UOntoTwinRuntimeDockWidget::BuildExitConfirmOverlay(UCanvasPanel* Root)
+{
+    if (!Root) return;
+
+    ExitConfirmOverlay = WidgetTree->ConstructWidget<UOverlay>(
+        UOverlay::StaticClass(), TEXT("RuntimeDockExitConfirmOverlay"));
+    ExitConfirmOverlay->SetVisibility(ESlateVisibility::Collapsed);
+    UCanvasPanelSlot* OverlaySlot = Root->AddChildToCanvas(ExitConfirmOverlay);
+    OverlaySlot->SetAnchors(FAnchors(0.0f, 0.0f, 1.0f, 1.0f));
+    OverlaySlot->SetOffsets(FMargin(0.0f));
+    OverlaySlot->SetZOrder(20);
+
+    UOntoTwinRuntimeDockButton* Backdrop =
+        WidgetTree->ConstructWidget<UOntoTwinRuntimeDockButton>(
+            UOntoTwinRuntimeDockButton::StaticClass(), TEXT("RuntimeDockExitConfirmBackdrop"));
+    Backdrop->Configure(this, EOntoTwinRuntimeDockAction::CancelExit);
+    Backdrop->SetStyle(BuildBackdropScrimStyle());
+    Backdrop->InitIsFocusable(false);
+    UOverlaySlot* BackdropSlot = ExitConfirmOverlay->AddChildToOverlay(Backdrop);
+    BackdropSlot->SetHorizontalAlignment(HAlign_Fill);
+    BackdropSlot->SetVerticalAlignment(VAlign_Fill);
+
+    USizeBox* CardBounds = WidgetTree->ConstructWidget<USizeBox>(
+        USizeBox::StaticClass(), TEXT("RuntimeDockExitConfirmCardBounds"));
+    CardBounds->SetWidthOverride(ExitConfirmCardWidth);
+    UOverlaySlot* CardSlot = ExitConfirmOverlay->AddChildToOverlay(CardBounds);
+    CardSlot->SetHorizontalAlignment(HAlign_Center);
+    CardSlot->SetVerticalAlignment(VAlign_Center);
+
+    UOverlay* CardGlass = MakeGlassLayers(TEXT("RuntimeDockExitConfirmGlass"));
+    CardBounds->AddChild(CardGlass);
+
+    // Opaque hit-blocker on the card surface keeps accidental clicks inside the
+    // dialog from falling through to the scrim behind it.
+    UBorder* CardHitSurface = WidgetTree->ConstructWidget<UBorder>(
+        UBorder::StaticClass(), TEXT("RuntimeDockExitConfirmSurface"));
+    CardHitSurface->SetBrushColor(FLinearColor::Transparent);
+    CardHitSurface->SetPadding(FMargin(20.0f, 16.0f, 20.0f, 16.0f));
+    CardHitSurface->SetVisibility(ESlateVisibility::Visible);
+    UOverlaySlot* SurfaceSlot = CardGlass->AddChildToOverlay(CardHitSurface);
+    SurfaceSlot->SetHorizontalAlignment(HAlign_Fill);
+    SurfaceSlot->SetVerticalAlignment(VAlign_Fill);
+
+    UVerticalBox* CardStack = WidgetTree->ConstructWidget<UVerticalBox>(
+        UVerticalBox::StaticClass(), TEXT("RuntimeDockExitConfirmStack"));
+    CardStack->SetVisibility(ESlateVisibility::SelfHitTestInvisible);
+    CardHitSurface->SetContent(CardStack);
+
+    UHorizontalBox* TitleRow = WidgetTree->ConstructWidget<UHorizontalBox>(
+        UHorizontalBox::StaticClass(), TEXT("RuntimeDockExitConfirmTitleRow"));
+    TitleRow->SetVisibility(ESlateVisibility::SelfHitTestInvisible);
+    USizeBox* TitleIconBounds = WidgetTree->ConstructWidget<USizeBox>(
+        USizeBox::StaticClass(), NAME_None);
+    TitleIconBounds->SetWidthOverride(15.0f);
+    TitleIconBounds->SetHeightOverride(15.0f);
+    UOntoTwinRuntimeDockIconWidget* TitleIcon =
+        WidgetTree->ConstructWidget<UOntoTwinRuntimeDockIconWidget>(
+            UOntoTwinRuntimeDockIconWidget::StaticClass(), NAME_None);
+    TitleIcon->SetIcon(EOntoTwinRuntimeDockIcon::Exit);
+    TitleIconBounds->AddChild(TitleIcon);
+    UHorizontalBoxSlot* TitleIconSlot = TitleRow->AddChildToHorizontalBox(TitleIconBounds);
+    TitleIconSlot->SetVerticalAlignment(VAlign_Center);
+    UTextBlock* TitleText = MakeText(
+        TEXT("RuntimeDockExitConfirmTitle"), TEXT("确认退出程序？"), 12.0f, true,
+        FOntoTwinGlassTheme::PrimaryText());
+    UHorizontalBoxSlot* TitleTextSlot = TitleRow->AddChildToHorizontalBox(TitleText);
+    TitleTextSlot->SetVerticalAlignment(VAlign_Center);
+    TitleTextSlot->SetPadding(FMargin(7.0f, 0.0f, 0.0f, 0.0f));
+    CardStack->AddChildToVerticalBox(TitleRow);
+
+    UTextBlock* BodyText = MakeText(
+        TEXT("RuntimeDockExitConfirmBody"),
+        TEXT("退出后将关闭当前运行窗口，按 Esc 可取消。"),
+        9.5f, false, FOntoTwinGlassTheme::SecondaryText());
+    BodyText->SetAutoWrapText(true);
+    UVerticalBoxSlot* BodySlot = CardStack->AddChildToVerticalBox(BodyText);
+    BodySlot->SetPadding(FMargin(0.0f, 8.0f, 0.0f, 0.0f));
+
+    UHorizontalBox* ActionRow = WidgetTree->ConstructWidget<UHorizontalBox>(
+        UHorizontalBox::StaticClass(), TEXT("RuntimeDockExitConfirmActions"));
+    ActionRow->SetVisibility(ESlateVisibility::SelfHitTestInvisible);
+    UVerticalBoxSlot* ActionRowSlot = CardStack->AddChildToVerticalBox(ActionRow);
+    ActionRowSlot->SetHorizontalAlignment(HAlign_Right);
+    ActionRowSlot->SetPadding(FMargin(0.0f, 14.0f, 0.0f, 0.0f));
+
+    USizeBox* CancelBounds = WidgetTree->ConstructWidget<USizeBox>(
+        USizeBox::StaticClass(), NAME_None);
+    CancelBounds->SetWidthOverride(80.0f);
+    CancelBounds->SetHeightOverride(30.0f);
+    ExitCancelButton = WidgetTree->ConstructWidget<UOntoTwinRuntimeDockButton>(
+        UOntoTwinRuntimeDockButton::StaticClass(), TEXT("RuntimeDockExitCancel"));
+    ExitCancelButton->Configure(this, EOntoTwinRuntimeDockAction::CancelExit);
+    ExitCancelButton->SetStyle(BuildButtonStyle(8.0f)
+        .SetNormalPadding(FMargin(0.0f))
+        .SetPressedPadding(FMargin(0.0f)));
+    ExitCancelButton->SetAccessibleLabel(FText::FromString(TEXT("取消退出")));
+    UTextBlock* CancelLabel = MakeText(
+        NAME_None, TEXT("取消"), 10.0f, false, FOntoTwinGlassTheme::PrimaryText());
+    CancelLabel->SetJustification(ETextJustify::Center);
+    ExitCancelButton->AddChild(CancelLabel);
+    if (UButtonSlot* CancelContentSlot = Cast<UButtonSlot>(CancelLabel->Slot))
+    {
+        CancelContentSlot->SetHorizontalAlignment(HAlign_Center);
+        CancelContentSlot->SetVerticalAlignment(VAlign_Center);
+        CancelContentSlot->SetPadding(FMargin(0.0f));
+    }
+    CancelBounds->AddChild(ExitCancelButton);
+    ActionRow->AddChildToHorizontalBox(CancelBounds);
+
+    USizeBox* ConfirmBounds = WidgetTree->ConstructWidget<USizeBox>(
+        USizeBox::StaticClass(), NAME_None);
+    ConfirmBounds->SetWidthOverride(92.0f);
+    ConfirmBounds->SetHeightOverride(30.0f);
+    ExitConfirmButton = WidgetTree->ConstructWidget<UOntoTwinRuntimeDockButton>(
+        UOntoTwinRuntimeDockButton::StaticClass(), TEXT("RuntimeDockExitConfirm"));
+    ExitConfirmButton->Configure(this, EOntoTwinRuntimeDockAction::ConfirmExit);
+    ExitConfirmButton->SetStyle(BuildDangerConfirmButtonStyle(8.0f));
+    ExitConfirmButton->SetAccessibleLabel(FText::FromString(TEXT("确认退出程序")));
+    UTextBlock* ConfirmLabel = MakeText(
+        NAME_None, TEXT("确认退出"), 10.0f, true, FOntoTwinGlassTheme::PrimaryText());
+    ConfirmLabel->SetJustification(ETextJustify::Center);
+    ExitConfirmButton->AddChild(ConfirmLabel);
+    if (UButtonSlot* ConfirmContentSlot = Cast<UButtonSlot>(ConfirmLabel->Slot))
+    {
+        ConfirmContentSlot->SetHorizontalAlignment(HAlign_Center);
+        ConfirmContentSlot->SetVerticalAlignment(VAlign_Center);
+        ConfirmContentSlot->SetPadding(FMargin(0.0f));
+    }
+    ConfirmBounds->AddChild(ExitConfirmButton);
+    UHorizontalBoxSlot* ConfirmSlot = ActionRow->AddChildToHorizontalBox(ConfirmBounds);
+    ConfirmSlot->SetPadding(FMargin(8.0f, 0.0f, 0.0f, 0.0f));
 }
 
 USizeBox* UOntoTwinRuntimeDockWidget::WrapSpaceControl(UWidget* Control)
@@ -981,30 +1299,57 @@ void UOntoTwinRuntimeDockWidget::BuildBusinessPanel()
     ScopeSlot->SetPadding(FMargin(0.0f, 0.0f, 10.0f, 0.0f));
 
     UBorder* ListCard = MakeInnerCard(
-        WidgetTree, TEXT("RuntimeDockBusinessListCard"), FMargin(10.0f), 10.0f);
+        WidgetTree,
+        TEXT("RuntimeDockBusinessListCard"),
+        FMargin(10.0f, 5.0f, 8.0f, 5.0f),
+        10.0f);
     UHorizontalBoxSlot* ListCardSlot = Panel->AddChildToHorizontalBox(ListCard);
     ListCardSlot->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
     UVerticalBox* ListStack = WidgetTree->ConstructWidget<UVerticalBox>(
         UVerticalBox::StaticClass(), TEXT("RuntimeDockBusinessListStack"));
     ListStack->SetVisibility(ESlateVisibility::SelfHitTestInvisible);
     ListCard->SetContent(ListStack);
-    ListStack->AddChildToVerticalBox(MakeText(
-        TEXT("RuntimeDockBusinessTitle"), TEXT("业务视图"), 10.0f, true,
-        FOntoTwinGlassTheme::PrimaryText()));
+
+    USizeBox* HeaderRowBounds = WidgetTree->ConstructWidget<USizeBox>(
+        USizeBox::StaticClass(), TEXT("RuntimeDockBusinessHeaderBounds"));
+    HeaderRowBounds->SetHeightOverride(16.0f);
+    UHorizontalBox* HeaderRow = WidgetTree->ConstructWidget<UHorizontalBox>(
+        UHorizontalBox::StaticClass(), TEXT("RuntimeDockBusinessHeader"));
+    HeaderRow->SetVisibility(ESlateVisibility::SelfHitTestInvisible);
+    HeaderRowBounds->AddChild(HeaderRow);
+    UTextBlock* ListTitle = MakeText(
+        TEXT("RuntimeDockBusinessTitle"), TEXT("业务视图"), 9.5f, true,
+        FOntoTwinGlassTheme::PrimaryText());
+    UHorizontalBoxSlot* TitleSlot = HeaderRow->AddChildToHorizontalBox(ListTitle);
+    TitleSlot->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
+    TitleSlot->SetVerticalAlignment(VAlign_Center);
     UTextBlock* ListHint = MakeText(
         TEXT("RuntimeDockBusinessHint"), TEXT("选择业务进入对应页面"),
-        9.0f, false, FOntoTwinGlassTheme::MutedText());
-    UVerticalBoxSlot* ListHintSlot = ListStack->AddChildToVerticalBox(ListHint);
-    ListHintSlot->SetPadding(FMargin(0.0f, 2.0f, 0.0f, 4.0f));
+        8.5f, false, FOntoTwinGlassTheme::MutedText());
+    UHorizontalBoxSlot* HintSlot = HeaderRow->AddChildToHorizontalBox(ListHint);
+    HintSlot->SetVerticalAlignment(VAlign_Center);
+    UVerticalBoxSlot* HeaderRowSlot = ListStack->AddChildToVerticalBox(HeaderRowBounds);
+    HeaderRowSlot->SetPadding(FMargin(0.0f, 0.0f, 0.0f, 4.0f));
+
     UScrollBox* ListScroll = WidgetTree->ConstructWidget<UScrollBox>(
         UScrollBox::StaticClass(), TEXT("RuntimeDockBusinessScroll"));
-    ListScroll->SetScrollBarVisibility(ESlateVisibility::Collapsed);
+    ListScroll->SetScrollBarVisibility(ESlateVisibility::Visible);
+    ListScroll->SetAlwaysShowScrollbar(false);
+    ListScroll->SetScrollbarThickness(FVector2D(5.0f, 5.0f));
+    ListScroll->SetScrollbarPadding(FMargin(4.0f, 0.0f, 0.0f, 0.0f));
+    ListScroll->SetWidgetBarStyle(BuildSlimScrollBarStyle());
     UVerticalBoxSlot* ListScrollSlot = ListStack->AddChildToVerticalBox(ListScroll);
     ListScrollSlot->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
-    BusinessList = WidgetTree->ConstructWidget<UVerticalBox>(
-        UVerticalBox::StaticClass(), TEXT("RuntimeDockBusinessRows"));
+
+    BusinessList = WidgetTree->ConstructWidget<UWrapBox>(
+        UWrapBox::StaticClass(), TEXT("RuntimeDockBusinessGrid"));
+    BusinessList->SetOrientation(EOrientation::Orient_Horizontal);
+    BusinessList->SetExplicitWrapSize(true);
+    BusinessList->SetWrapSize(BusinessGridWrapWidth);
+    BusinessList->SetInnerSlotPadding(FVector2D(BusinessTileGapX, BusinessTileGapY));
     BusinessList->SetVisibility(ESlateVisibility::SelfHitTestInvisible);
     ListScroll->AddChild(BusinessList);
+    BuildBusinessRows();
 }
 
 void UOntoTwinRuntimeDockWidget::BuildRoamingPanel()
@@ -1382,7 +1727,42 @@ void UOntoTwinRuntimeDockWidget::NativeTick(
         }
     }
 
+    if (bExitConfirmOpen)
+    {
+        if (APlayerController* OwningPC = GetOwningPlayer())
+        {
+            if (OwningPC->WasInputKeyJustPressed(EKeys::Escape))
+            {
+                SetExitConfirmOpen(false);
+            }
+        }
+    }
+
     UpdateDockTriggerFocusVisual();
+}
+
+FReply UOntoTwinRuntimeDockWidget::NativeOnPreviewKeyDown(
+    const FGeometry& InGeometry,
+    const FKeyEvent& InKeyEvent)
+{
+    if (bExitConfirmOpen && InKeyEvent.GetKey() == EKeys::Escape)
+    {
+        SetExitConfirmOpen(false);
+        return FReply::Handled();
+    }
+    return Super::NativeOnPreviewKeyDown(InGeometry, InKeyEvent);
+}
+
+FReply UOntoTwinRuntimeDockWidget::NativeOnKeyDown(
+    const FGeometry& InGeometry,
+    const FKeyEvent& InKeyEvent)
+{
+    if (bExitConfirmOpen && InKeyEvent.GetKey() == EKeys::Escape)
+    {
+        SetExitConfirmOpen(false);
+        return FReply::Handled();
+    }
+    return Super::NativeOnKeyDown(InGeometry, InKeyEvent);
 }
 
 void UOntoTwinRuntimeDockWidget::ApplyDockVisualState(const float OpenProgress)
@@ -1456,6 +1836,7 @@ void UOntoTwinRuntimeDockWidget::SetDockOpen(bool bOpen)
     bDockOpen = bOpen;
     if (!bOpen)
     {
+        SetExitConfirmOpen(false);
         for (UOntoTwinSpaceComboBox* Selector : SpaceSelectors) Selector->CloseMenu();
     }
     if (bOpen)
@@ -1515,6 +1896,28 @@ void UOntoTwinRuntimeDockWidget::SetDockOpen(bool bOpen)
         DockTrigger->SetVisibility(ESlateVisibility::SelfHitTestInvisible);
     }
     SetVisibility(ESlateVisibility::SelfHitTestInvisible);
+}
+
+void UOntoTwinRuntimeDockWidget::SetExitConfirmOpen(const bool bOpen)
+{
+    bExitConfirmOpen = bOpen;
+    if (ExitConfirmOverlay)
+    {
+        ExitConfirmOverlay->SetVisibility(
+            bOpen ? ESlateVisibility::Visible : ESlateVisibility::Collapsed);
+    }
+    if (bOpen)
+    {
+        for (UOntoTwinSpaceComboBox* Selector : SpaceSelectors) Selector->CloseMenu();
+        if (ExitCancelButton)
+        {
+            ExitCancelButton->SetKeyboardFocus();
+        }
+        else
+        {
+            SetKeyboardFocus();
+        }
+    }
 }
 
 void UOntoTwinRuntimeDockWidget::SetActiveTab(int32 TabIndex)
@@ -1661,19 +2064,29 @@ void UOntoTwinRuntimeDockWidget::RefreshBusinessCatalog()
     TArray<FString> NextNames;
     TArray<int32> NextCounts;
     Manager->GetAvailableWebBusinessViewSummaries(NextIds, NextNames, NextCounts);
+    ApplyBusinessCatalog(NextIds, NextNames, NextCounts);
+}
+
+void UOntoTwinRuntimeDockWidget::ApplyBusinessCatalog(
+    const TArray<FString>& InIds,
+    const TArray<FString>& InNames,
+    const TArray<int32>& InCounts)
+{
+    if (!BusinessList) return;
     FString Signature;
-    for (int32 Index = 0; Index < NextIds.Num(); ++Index)
+    for (int32 Index = 0; Index < InIds.Num(); ++Index)
     {
-        Signature += NextIds[Index] + TEXT("|");
-        Signature += NextNames.IsValidIndex(Index) ? NextNames[Index] : FString();
+        Signature += InIds[Index] + TEXT("|");
+        Signature += InNames.IsValidIndex(Index) ? InNames[Index] : FString();
         Signature += FString::Printf(TEXT("|%d\x1e"),
-            NextCounts.IsValidIndex(Index) ? NextCounts[Index] : 0);
+            InCounts.IsValidIndex(Index) ? InCounts[Index] : 0);
     }
-    if (Signature == BusinessCatalogSignature) return;
+    if (bBusinessCatalogInitialized && Signature == BusinessCatalogSignature) return;
+    bBusinessCatalogInitialized = true;
     BusinessCatalogSignature = Signature;
-    BusinessIds = MoveTemp(NextIds);
-    BusinessNames = MoveTemp(NextNames);
-    BusinessMemberCounts = MoveTemp(NextCounts);
+    BusinessIds = InIds;
+    BusinessNames = InNames;
+    BusinessMemberCounts = InCounts;
     BuildBusinessRows();
 }
 
@@ -1684,47 +2097,86 @@ void UOntoTwinRuntimeDockWidget::BuildBusinessRows()
     if (BusinessIds.Num() == 0)
     {
         UTextBlock* Empty = MakeText(
-            NAME_None, TEXT("暂无可用业务视图"), 10.0f, false,
+            TEXT("RuntimeDockBusinessEmpty"), TEXT("暂无可用业务视图"), 9.5f, false,
             FOntoTwinGlassTheme::MutedText());
-        BusinessList->AddChildToVerticalBox(Empty);
+        UWrapBoxSlot* EmptySlot = BusinessList->AddChildToWrapBox(Empty);
+        if (EmptySlot)
+        {
+            EmptySlot->SetPadding(FMargin(2.0f, 4.0f));
+        }
         return;
     }
     for (int32 Index = 0; Index < BusinessIds.Num(); ++Index)
     {
+        const FString Name = BusinessNames.IsValidIndex(Index) && !BusinessNames[Index].IsEmpty()
+            ? BusinessNames[Index]
+            : BusinessIds[Index];
+        const int32 Count = BusinessMemberCounts.IsValidIndex(Index)
+            ? BusinessMemberCounts[Index]
+            : 0;
+
+        USizeBox* CardBounds = WidgetTree->ConstructWidget<USizeBox>(
+            USizeBox::StaticClass(), NAME_None);
+        CardBounds->SetWidthOverride(BusinessTileWidth);
+        CardBounds->SetHeightOverride(BusinessTileHeight);
+        CardBounds->SetClipping(EWidgetClipping::ClipToBounds);
+        CardBounds->SetVisibility(ESlateVisibility::SelfHitTestInvisible);
+
         UOntoTwinRuntimeDockButton* Button =
             WidgetTree->ConstructWidget<UOntoTwinRuntimeDockButton>(
                 UOntoTwinRuntimeDockButton::StaticClass(), NAME_None);
         Button->Configure(
             this, EOntoTwinRuntimeDockAction::OpenBusiness, BusinessIds[Index]);
-        Button->SetStyle(BuildButtonStyle(9.0f));
+        Button->SetStyle(BuildBusinessCardStyle());
+        Button->SetAccessibleLabel(FText::FromString(
+            FString::Printf(TEXT("%s（%d 个实例）"), *Name, Count)));
 
-        UHorizontalBox* Row = WidgetTree->ConstructWidget<UHorizontalBox>(
-            UHorizontalBox::StaticClass(), NAME_None);
-        Row->SetVisibility(ESlateVisibility::SelfHitTestInvisible);
-        const FString Name = BusinessNames.IsValidIndex(Index)
-            ? BusinessNames[Index] : BusinessIds[Index];
+        UVerticalBox* CardStack = WidgetTree->ConstructWidget<UVerticalBox>(
+            UVerticalBox::StaticClass(), NAME_None);
+        CardStack->SetVisibility(ESlateVisibility::SelfHitTestInvisible);
+
         UTextBlock* NameText = MakeText(
-            NAME_None, Name, 10.0f, false, FOntoTwinGlassTheme::PrimaryText());
-        UHorizontalBoxSlot* NameSlot = Row->AddChildToHorizontalBox(NameText);
-        NameSlot->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
-        NameSlot->SetVerticalAlignment(VAlign_Center);
-        const int32 Count = BusinessMemberCounts.IsValidIndex(Index)
-            ? BusinessMemberCounts[Index] : 0;
+            NAME_None, Name, 9.5f, true, FOntoTwinGlassTheme::PrimaryText());
+        NameText->SetAutoWrapText(false);
+        NameText->SetTextOverflowPolicy(ETextOverflowPolicy::Ellipsis);
+        UVerticalBoxSlot* NameSlot = CardStack->AddChildToVerticalBox(NameText);
+        NameSlot->SetHorizontalAlignment(HAlign_Fill);
+
+        UHorizontalBox* MetaRow = WidgetTree->ConstructWidget<UHorizontalBox>(
+            UHorizontalBox::StaticClass(), NAME_None);
+        MetaRow->SetVisibility(ESlateVisibility::SelfHitTestInvisible);
         UTextBlock* CountText = MakeText(
             NAME_None,
-            FString::Printf(TEXT("%d 个实例   ›"), Count),
-            9.0f,
+            FString::Printf(TEXT("%d 个实例"), Count),
+            8.0f,
             false,
             FOntoTwinGlassTheme::MutedText());
-        UHorizontalBoxSlot* CountSlot = Row->AddChildToHorizontalBox(CountText);
+        CountText->SetAutoWrapText(false);
+        CountText->SetTextOverflowPolicy(ETextOverflowPolicy::Ellipsis);
+        UHorizontalBoxSlot* CountSlot = MetaRow->AddChildToHorizontalBox(CountText);
+        CountSlot->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
         CountSlot->SetVerticalAlignment(VAlign_Center);
-        Button->AddChild(Row);
-        if (UButtonSlot* ContentSlot = Cast<UButtonSlot>(Row->Slot))
+
+        UTextBlock* ChevronText = MakeText(
+            NAME_None, TEXT("›"), 9.0f, false, FOntoTwinGlassTheme::SecondaryText());
+        UHorizontalBoxSlot* ChevronSlot = MetaRow->AddChildToHorizontalBox(ChevronText);
+        ChevronSlot->SetVerticalAlignment(VAlign_Center);
+        ChevronSlot->SetPadding(FMargin(4.0f, 0.0f, 0.0f, 0.0f));
+
+        UVerticalBoxSlot* MetaSlot = CardStack->AddChildToVerticalBox(MetaRow);
+        MetaSlot->SetHorizontalAlignment(HAlign_Fill);
+        MetaSlot->SetPadding(FMargin(0.0f, 1.0f, 0.0f, 0.0f));
+
+        Button->AddChild(CardStack);
+        if (UButtonSlot* ContentSlot = Cast<UButtonSlot>(CardStack->Slot))
         {
-            ContentSlot->SetPadding(FMargin(9.0f, 4.0f));
+            ContentSlot->SetHorizontalAlignment(HAlign_Fill);
+            ContentSlot->SetVerticalAlignment(VAlign_Center);
+            ContentSlot->SetPadding(FMargin(8.0f, 2.0f));
         }
-        UVerticalBoxSlot* ButtonSlot = BusinessList->AddChildToVerticalBox(Button);
-        ButtonSlot->SetPadding(FMargin(0.0f, 0.0f, 0.0f, 4.0f));
+
+        CardBounds->AddChild(Button);
+        BusinessList->AddChildToWrapBox(CardBounds);
     }
 }
 
@@ -1944,6 +2396,30 @@ void UOntoTwinRuntimeDockWidget::HandleDockAction(
     const FString& Payload,
     int32 Depth)
 {
+    if (Action == EOntoTwinRuntimeDockAction::RequestExit)
+    {
+        SetExitConfirmOpen(true);
+        return;
+    }
+    if (Action == EOntoTwinRuntimeDockAction::CancelExit)
+    {
+        SetExitConfirmOpen(false);
+        return;
+    }
+    if (Action == EOntoTwinRuntimeDockAction::ConfirmExit)
+    {
+        SetExitConfirmOpen(false);
+        if (Manager)
+        {
+            Manager->RequestExitApplication();
+        }
+        else if (UWorld* World = GetWorld())
+        {
+            UKismetSystemLibrary::QuitGame(
+                World, GetOwningPlayer(), EQuitPreference::Quit, false);
+        }
+        return;
+    }
     if (!Manager) return;
     switch (Action)
     {

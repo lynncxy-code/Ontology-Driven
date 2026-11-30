@@ -192,6 +192,8 @@ public:
     void ActivateRuntimeHome();
     bool CanToggleRuntimeEditor() const;
     void ToggleRuntimeEditor();
+    void RequestExitApplication();
+    void SetExitApplicationHandlerForTest(TFunction<void()> InHandler);
     void SetRuntimeEditorSuppressed(bool bSuppressed);
     bool IsFirstPersonCrosshairEnabled() const { return bFirstPersonCrosshairEnabled; }
     bool CanToggleFirstPersonCrosshair() const;
@@ -517,4 +519,6 @@ private:
     void OnSprintEnded(const FInputActionValue& Value);
     void OnSelect(const FInputActionValue& Value);
     void OnAdjustSpeed(const FInputActionValue& Value);
+
+    TFunction<void()> ExitApplicationHandlerForTest;
 };

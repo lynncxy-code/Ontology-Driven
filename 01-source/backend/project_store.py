@@ -346,7 +346,6 @@ def _default_spatial_profile():
                 "floor_id": "floor-1",
                 "z_base_mm": 0.0,
                 "ue_ground_z_cm": None,
-                "ue_level": "",
                 "map_codes": [],
             }
         ],

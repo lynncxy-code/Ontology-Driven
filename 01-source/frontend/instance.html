@@ -719,24 +719,6 @@
                         </label>
                     </div>
 
-                    <div class="border border-gray-200 rounded-lg overflow-hidden">
-                        <button type="button" @click="zoneCreateAdvanced = !zoneCreateAdvanced"
-                                :aria-expanded="zoneCreateAdvanced"
-                                class="w-full flex items-center justify-between px-3 py-2.5 text-xs font-medium text-gray-700 bg-gray-50 hover:bg-gray-100 transition">
-                            <span>高级设置</span>
-                            <svg :class="['w-4 h-4 text-gray-500 transition-transform', zoneCreateAdvanced ? 'rotate-180' : '']" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/></svg>
-                        </button>
-                        <div v-if="zoneCreateAdvanced" class="p-3 border-t border-gray-200 bg-white">
-                            <label class="space-y-1.5 block">
-                                <span class="block text-xs font-medium text-gray-700">UE Level</span>
-                                <input v-model.trim="zoneCreateForm.ue_level" type="text" maxlength="512"
-                                       placeholder="例如 /Game/SCC_W9/Art/Maps/L_SCC_W9_Main"
-                                       class="w-full text-xs font-mono border border-gray-300 rounded-md px-3 py-2 outline-none focus:border-gray-900 focus:ring-2 focus:ring-gray-100 bg-white" />
-                                <span class="block text-[11px] text-gray-500">可留空；当前仅登记路径，不自动启用关卡流送。</span>
-                            </label>
-                        </div>
-                    </div>
-
                     <p v-if="zoneCreateErrors.form" class="text-xs text-red-700 border-l-2 border-red-300 pl-2">{{ zoneCreateErrors.form }}</p>
 
                     <div class="flex justify-end gap-2 pt-1">
@@ -1599,12 +1581,11 @@ createApp({
         const zoneCreateTriggerRef = ref(null);
         const zoneCreatorOpen = ref(false);
         const zoneCreateSaving = ref(false);
-        const zoneCreateAdvanced = ref(false);
         const zoneCreateDialogRef = ref(null);
         const zoneCreateNameRef = ref(null);
         const zoneCreateErrors = ref({});
         const zoneCreateForm = ref({
-            name: '', zone_id: '', level: 'area', parent_zone_id: '', ue_level: '',
+            name: '', zone_id: '', level: 'area', parent_zone_id: '',
         });
         const zoneTypeOptions = [
             { value: 'building', label: '楼栋' },
@@ -2482,9 +2463,8 @@ createApp({
 
         function openZoneCreator() {
             zoneCreateErrors.value = {};
-            zoneCreateAdvanced.value = false;
             zoneCreateForm.value = {
-                name: '', zone_id: '', level: 'area', parent_zone_id: '', ue_level: '',
+                name: '', zone_id: '', level: 'area', parent_zone_id: '',
             };
             zoneCreatorOpen.value = true;
             nextTick(() => {
@@ -2544,16 +2524,12 @@ createApp({
                 name: zone.name || zone.id,
                 parent_zone_id: zone.parent_zone_id || null,
                 level: zone.level || 'custom',
-                ue_level: zone.ue_level || '',
-                streaming: zone.streaming || {},
             }));
             nextZones.push({
                 zone_id: zoneId,
                 name: form.name.trim(),
                 parent_zone_id: form.level === 'building' ? null : form.parent_zone_id,
                 level: form.level,
-                ue_level: form.ue_level.trim(),
-                streaming: {},
             });
 
             try {
@@ -3186,7 +3162,7 @@ createApp({
             zoneManagerOpen, zoneSourceFilter, zoneTypeFilter, zoneSelectedIds, zoneTarget, zoneSaving,
             zoneCatalogLoading, zoneCatalogError, registeredLeafZones, zoneTargetValid,
             zoneTargetRef, zoneDialogRef, zoneCandidates, zoneAllSelected, zoneSomeSelected, zoneOverwriteCount,
-            zoneCreateTriggerRef, zoneCreatorOpen, zoneCreateSaving, zoneCreateAdvanced,
+            zoneCreateTriggerRef, zoneCreatorOpen, zoneCreateSaving,
             zoneCreateDialogRef, zoneCreateNameRef, zoneCreateErrors, zoneCreateForm,
             zoneTypeOptions, zoneParentOptions,
             openZoneManager, closeZoneManager, openZoneCreator, closeZoneCreator,

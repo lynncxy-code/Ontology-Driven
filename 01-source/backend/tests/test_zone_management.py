@@ -131,6 +131,46 @@ class ZoneManagementTestCase(unittest.TestCase):
         self.assertEqual("一层", floor["name"])
         self.assertEqual("zone_test_building", floor["parent_zone_id"])
 
+    def test_opt10_catalog_save_inherits_ue_level_and_streaming_when_keys_missing(self):
+        seeded = self.client.put("/api/v2/zones/catalog", json={
+            "expected_project_id": "zone_test",
+            "zones": [{
+                "zone_id": "zone_test_building", "name": "测试楼栋", "level": "building",
+                "parent_zone_id": None, "ue_level": "/Game/Maps/Test",
+                "streaming": {"mode": "manual"},
+            }],
+        })
+        self.assertEqual(200, seeded.status_code, seeded.get_json())
+
+        # 网页已不再提供 UE Level：改名、新建分区时请求里都没有这两个键。
+        renamed = self.client.put("/api/v2/zones/catalog", json={
+            "expected_project_id": "zone_test",
+            "zones": [
+                {"zone_id": "zone_test_building", "name": "改名后的楼栋",
+                 "level": "building", "parent_zone_id": None},
+                {"zone_id": "zone_test_floor_01", "name": "一层", "level": "floor",
+                 "parent_zone_id": "zone_test_building"},
+            ],
+        })
+        self.assertEqual(200, renamed.status_code, renamed.get_json())
+        zones = {zone["zone_id"]: zone for zone in self.store.get_active_copy()["zones"].values()}
+        self.assertEqual("改名后的楼栋", zones["zone_test_building"]["name"])
+        self.assertEqual("/Game/Maps/Test", zones["zone_test_building"]["ue_level"])
+        self.assertEqual({"mode": "manual"}, zones["zone_test_building"]["streaming"])
+        self.assertEqual("", zones["zone_test_floor_01"]["ue_level"])
+        self.assertEqual({}, zones["zone_test_floor_01"]["streaming"])
+
+    def test_opt10_catalog_save_still_honours_explicit_ue_level(self):
+        for value in ("/Game/Maps/Test", ""):
+            saved = self.client.put("/api/v2/zones/catalog", json={
+                "expected_project_id": "zone_test",
+                "zones": [{"zone_id": "zone_test_building", "name": "楼栋", "level": "building",
+                           "parent_zone_id": None, "ue_level": value, "streaming": {}}],
+            })
+            self.assertEqual(200, saved.status_code, saved.get_json())
+            stored = self.store.get_active_copy()["zones"]["zone_test_building"]
+            self.assertEqual(value, stored["ue_level"])
+
     def test_catalog_rejects_non_stable_zone_id_but_assignment_remains_compatible(self):
         invalid = self.client.put("/api/v2/zones/catalog", json={
             "zones": [{"zone_id": "能源区", "name": "能源区", "level": "area"}],

@@ -108,7 +108,6 @@ class FloorProfileService:
                 )
             else:
                 item["ue_ground_z_cm"] = None
-            item.setdefault("ue_level", "")
             item.setdefault("map_codes", [])
             normalized.append(item)
         return normalized
@@ -280,7 +279,6 @@ class FloorProfileService:
                     "floor_id": f"floor-{floor}",
                     "z_base_mm": z_base,
                     "ue_ground_z_cm": ground if ground_provided else None,
-                    "ue_level": "",
                     "map_codes": [],
                 }
                 floors.append(target)

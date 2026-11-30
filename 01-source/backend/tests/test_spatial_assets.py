@@ -50,6 +50,14 @@ class SpatialAssetTestCase(unittest.TestCase):
                 "bound_ue_project_id": "ue-project-a",
             },
         )
+        # OPT-10：底图的 ue_level 由数据集当前生效绑定的场景编号自动填写。
+        self.bound_scene_key = "/Game/Maps/Main"
+        binding_patch = patch(
+            "spatial_assets.scene_binding.active_scene_key",
+            side_effect=lambda project_id: self.bound_scene_key,
+        )
+        binding_patch.start()
+        self.addCleanup(binding_patch.stop)
         app = Flask(__name__)
         register_spatial_asset_routes(
             app, self.store, os.path.join(self.temp.name, "project_assets")
@@ -120,7 +128,8 @@ class SpatialAssetTestCase(unittest.TestCase):
 
         floor = self.store.get_spatial_profile()["floor_table"][0]
         self.assertEqual(20.0, floor["ue_ground_z_cm"])
-        self.assertEqual("/Game/Maps/Main", floor["ue_level"])
+        # OPT-10：楼层表不再写 ue_level。
+        self.assertNotIn("ue_level", floor)
 
         image = self.client.get(f"/api/v2/spatial-frames/{frame_id}/image")
         self.assertEqual(200, image.status_code)
@@ -388,6 +397,138 @@ class SpatialAssetTestCase(unittest.TestCase):
         )
         self.assertEqual(422, published.status_code, published.get_json())
         self.assertEqual("anchors_insufficient", published.get_json()["error"])
+
+
+    # ── OPT-10：底图的 UE 关卡由数据集绑定自动带出 ─────────────────────────
+
+    def _draft_and_publish(self, frame_id, expected_draft_revision, extra=None):
+        payload = {
+            "expected_draft_revision": expected_draft_revision,
+            "floor": 1,
+            "floor_id": "floor-1",
+            "floor_reference_anchor_id": "a1",
+            "anchors": self._anchors(),
+        }
+        payload.update(extra or {})
+        draft = self.client.put(f"/api/v2/spatial-frames/{frame_id}/draft", json=payload)
+        self.assertEqual(200, draft.status_code, draft.get_json())
+        revision = draft.get_json()["frame"]["draft_revision"]
+        return draft.get_json()["frame"], self.client.post(
+            f"/api/v2/spatial-frames/{frame_id}/publish",
+            json={"expected_draft_revision": revision},
+        )
+
+    def test_opt10_new_frame_auto_fills_bound_scene_key(self):
+        self.bound_scene_key = "standard.factory"
+        created = self.client.post(
+            "/api/v2/spatial-frames/assets",
+            data={"file": (io.BytesIO(minimal_png()), "floor.png"), "floor": "1"},
+            content_type="multipart/form-data",
+        )
+        self.assertEqual(201, created.status_code, created.get_json())
+        self.assertEqual("standard.factory", created.get_json()["frame"]["ue_level"])
+
+        cad = self.client.post(
+            "/api/v2/spatial-frames/cad-assets",
+            data={"file": (io.BytesIO(minimal_dxf()), "plant.dxf"), "floor": "1"},
+            content_type="multipart/form-data",
+        )
+        self.assertEqual(201, cad.status_code, cad.get_json())
+        self.assertEqual("standard.factory", cad.get_json()["frame"]["ue_level"])
+
+    def test_opt10_ignores_ue_level_sent_by_browser(self):
+        self.bound_scene_key = "standard.factory"
+        created = self.client.post(
+            "/api/v2/spatial-frames/assets",
+            data={
+                "file": (io.BytesIO(minimal_png()), "floor.png"),
+                "floor": "1",
+                "ue_level": "/Game/Typed/ByHand",
+            },
+            content_type="multipart/form-data",
+        )
+        self.assertEqual(201, created.status_code, created.get_json())
+        frame = created.get_json()["frame"]
+        self.assertEqual("standard.factory", frame["ue_level"])
+
+        draft, published = self._draft_and_publish(
+            frame["id"], 0, {"ue_level": "/Game/Typed/AgainByHand"})
+        self.assertEqual("standard.factory", draft["ue_level"])
+        self.assertEqual(200, published.status_code, published.get_json())
+        self.assertEqual("standard.factory", published.get_json()["frame"]["ue_level"])
+
+    def test_opt10_frame_created_before_binding_gets_scene_key_on_publish(self):
+        self.bound_scene_key = ""
+        frame = self._create_frame()
+        self.assertEqual("", frame["ue_level"])
+        self.bound_scene_key = "/Game/StandardScenes/Maps/Factory"
+        _, published = self._draft_and_publish(frame["id"], 0)
+        self.assertEqual(200, published.status_code, published.get_json())
+        self.assertEqual(
+            "/Game/StandardScenes/Maps/Factory", published.get_json()["frame"]["ue_level"])
+
+    def test_opt10_existing_ue_level_and_fingerprint_are_kept(self):
+        frame = self._create_frame()
+        # 模拟升级前手填的旧值：和场景编号写法不同。
+        legacy = "/Game/Legacy/Maps/Main.Main"
+
+        def set_legacy(working):
+            for item in working.get("frames") or []:
+                if item.get("id") == frame["id"]:
+                    item["ue_level"] = legacy
+
+        self.store.transact_active(set_legacy)
+        _, first = self._draft_and_publish(frame["id"], 0)
+        self.assertEqual(200, first.status_code, first.get_json())
+        first_frame = first.get_json()["frame"]
+        self.assertEqual(legacy, first_frame["ue_level"])
+
+        # 换成另一种写法的场景编号后再保存、再发布：旧值和标定指纹都不能变。
+        self.bound_scene_key = "standard.factory"
+        draft, second = self._draft_and_publish(
+            frame["id"], first_frame["draft_revision"], {"ue_level": "standard.factory"})
+        self.assertEqual(legacy, draft["ue_level"])
+        self.assertEqual(200, second.status_code, second.get_json())
+        second_frame = second.get_json()["frame"]
+        self.assertEqual(legacy, second_frame["ue_level"])
+        self.assertEqual(
+            first_frame["calibration_fingerprint"], second_frame["calibration_fingerprint"])
+
+    def test_opt10_publish_rejected_when_dataset_not_bound(self):
+        frame = self._create_frame()
+        self.bound_scene_key = ""
+        _, published = self._draft_and_publish(frame["id"], 0)
+        self.assertEqual(422, published.status_code, published.get_json())
+        body = published.get_json()
+        self.assertEqual("ue_scene_binding_required", body["error"])
+        self.assertIn("请先绑定", body["message"])
+        stored = next(item for item in self.store.get_active_copy()["frames"]
+                      if item["id"] == frame["id"])
+        self.assertEqual("draft", stored["status"])
+
+    def test_opt10_publish_reports_unreadable_binding_separately(self):
+        from spatial_assets.scene_binding import SceneBindingUnavailable
+        frame = self._create_frame()
+
+        def unavailable(project_id):
+            raise SceneBindingUnavailable("db down")
+
+        with patch("spatial_assets.scene_binding.active_scene_key", side_effect=unavailable):
+            _, published = self._draft_and_publish(frame["id"], 0)
+        self.assertEqual(503, published.status_code, published.get_json())
+        self.assertEqual("scene_binding_unavailable", published.get_json()["error"])
+
+    def test_opt10_publish_does_not_write_floor_table_ue_level(self):
+        def seed_floor_value(working):
+            working["spatial_profile"]["floor_table"][0]["ue_level"] = "/Game/Old"
+
+        self.store.transact_active(seed_floor_value)
+        frame = self._create_frame()
+        _, published = self._draft_and_publish(frame["id"], 0)
+        self.assertEqual(200, published.status_code, published.get_json())
+        floor = self.store.get_spatial_profile()["floor_table"][0]
+        # 已存的旧值不动，也不会被新值覆盖。
+        self.assertEqual("/Game/Old", floor["ue_level"])
 
 
 if __name__ == "__main__":

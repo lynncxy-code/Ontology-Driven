@@ -2,7 +2,7 @@
   "use strict";
 
   // 4.7 NEW-15 环境 · 全局灯光。网页只存“要求的值”；UE 每 2 秒回报实际生效情况。
-  const { reactive, ref, computed, onMounted, onBeforeUnmount, watch } = Vue;
+  const { reactive, ref, computed, nextTick, onMounted, onBeforeUnmount, watch } = Vue;
   const clone = value => JSON.parse(JSON.stringify(value));
   // 每个灯光方案各记一套参数（产品 2026-11-29 决定）：切换方案时滑块显示该方案自己的数值。
   const PRESET_IDS = ["level_default", "day", "dusk", "night", "showcase"];
@@ -35,11 +35,12 @@
   global.OntoTwinEnvironmentWorkbench = {
     emits: ["dirty-change", "toast"],
     template: `
-      <div class="env-console">
+      <div class="env-console" @mouseover="showTip" @mouseout="hideTip" @focusin="showTip" @focusout="hideTip">
+        <div v-if="tip.text" ref="tipEl" class="env-float-tip" :style="{left: tip.x+'px', top: tip.y+'px'}" role="tooltip">{{ tip.text }}</div>
         <header class="env-topbar">
           <div class="env-title-row">
             <span class="env-eyebrow">全局灯光
-              <span class="env-tip" tabindex="0" data-tip="保存后 UE 约 1 秒内生效。UE 的 Tab 面板里也能临时切换方案，但不会保存。">?</span>
+              <span class="env-tip" tabindex="0" data-env-tip="保存后 UE 约 1 秒内生效。UE 的 Tab 面板里也能临时切换方案，但不会保存。">?</span>
             </span>
             <div v-if="ueReady" class="env-ue">
               <button type="button" class="env-ue-chip" :aria-expanded="ueOpen" @click="ueOpen=!ueOpen">
@@ -76,25 +77,25 @@
         <div v-else class="env-body">
           <section class="env-card">
             <div v-if="state.runtime.baked_lighting" class="env-warn">灯光含烘焙，部分效果不生效
-              <span class="env-tip" tabindex="0" data-tip="主太阳是静态或固定光源，光影提前“画”在了模型上，切夜晚或关阴影时可能残留亮面。">?</span>
+              <span class="env-tip" tabindex="0" data-env-tip="主太阳是静态或固定光源，光影提前“画”在了模型上，切夜晚或关阴影时可能残留亮面。">?</span>
             </div>
             <h2 class="env-card-title">灯光方案</h2>
             <div class="env-presets" role="radiogroup" aria-label="灯光方案">
               <button v-for="item in state.options.presets" :key="item.id" type="button" role="radio"
                 class="env-preset" :class="{active:draft.preset===item.id}" :aria-checked="draft.preset===item.id"
-                :data-tip="presetHint(item.id)" @click="draft.preset=item.id">
+                :data-env-tip="presetHint(item.id)" @click="draft.preset=item.id">
                 <span class="env-preset-name">{{ item.label }}</span>
                 <span class="env-preset-marks">
                   <span v-if="state.saved.preset===item.id" class="env-tag env-tag-live">生效中</span>
-                  <span v-if="presetUnsaved(item.id)" class="dot dot-warn env-mark" aria-label="参数未保存" data-tip="参数未保存"></span>
-                  <span v-else-if="presetTuned(item.id)" class="dot dot-muted env-mark" aria-label="已微调" data-tip="已微调"></span>
+                  <span v-if="presetUnsaved(item.id)" class="dot dot-warn env-mark" aria-label="参数未保存" data-env-tip="参数未保存"></span>
+                  <span v-else-if="presetTuned(item.id)" class="dot dot-muted env-mark" aria-label="已微调" data-env-tip="已微调"></span>
                 </span>
               </button>
             </div>
 
             <div class="env-card-head env-gap">
               <h2 class="env-card-title">{{ presetLabel(draft.preset) }}
-                <span class="env-tip" tabindex="0" data-tip="每个方案各记一套参数。0 为方案本来的样子。">?</span>
+                <span class="env-tip" tabindex="0" data-env-tip="每个方案各记一套参数。0 为方案本来的样子。">?</span>
               </h2>
               <button class="btn btn-sm" type="button" :disabled="state.saving||!presetTuned(draft.preset)" @click="resetCurrent">归零</button>
             </div>
@@ -118,7 +119,7 @@
             </div>
             <div class="env-check-row">
               <label class="env-check"><input type="checkbox" v-model="current.shadows">主太阳阴影</label>
-              <span class="env-tip" tabindex="0" data-tip="关卡里主太阳是否投射阴影。关掉可减轻杂乱阴影；打开时保持关卡和方案本来的阴影。">?</span>
+              <span class="env-tip" tabindex="0" data-env-tip="关卡里主太阳是否投射阴影。关掉可减轻杂乱阴影；打开时保持关卡和方案本来的阴影。">?</span>
             </div>
           </section>
 
@@ -138,6 +139,33 @@
         && PRESET_IDS.every(id => sameAdjustment(a.adjustments[id], b.adjustments[id]));
       const dirty = computed(() => !state.loading && !same(draft, state.saved));
       const ueOpen = ref(false);
+      // 悬停提示用一个固定定位的浮层，按窗口边缘自动挪位，不会被页面滚动区裁掉。
+      const tip = reactive({ text: "", x: 0, y: 0 });
+      const tipEl = ref(null);
+      let tipTarget = null;
+      function showTip(event) {
+        const target = event.target.closest?.("[data-env-tip]");
+        if (!target || !target.dataset.envTip || target === tipTarget) return;
+        tipTarget = target;
+        tip.text = target.dataset.envTip;
+        const box = target.getBoundingClientRect();
+        tip.x = box.left; tip.y = box.bottom + 6;
+        nextTick(() => {
+          const el = tipEl.value;
+          if (!el) return;
+          const w = el.offsetWidth, h = el.offsetHeight, vw = window.innerWidth, vh = window.innerHeight;
+          let x = box.left + box.width / 2 - w / 2;
+          x = Math.max(8, Math.min(x, vw - w - 8));
+          let y = box.bottom + 6;
+          if (y + h > vh - 8) y = box.top - h - 6;
+          tip.x = x; tip.y = Math.max(8, y);
+        });
+      }
+      function hideTip(event) {
+        if (!tipTarget) return;
+        if (event.relatedTarget && tipTarget.contains(event.relatedTarget)) return;
+        tipTarget = null; tip.text = "";
+      }
       const ueReady = computed(() => !state.loading && !state.loadError);
       const ueChipText = computed(() => {
         const runtime = state.runtime;
@@ -246,7 +274,7 @@
       onMounted(async () => { document.addEventListener?.("click", closeUe); await load(); timer = setInterval(pollStatus, STATUS_POLL_MS); });
       onBeforeUnmount(() => { document.removeEventListener?.("click", closeUe); if (timer) clearInterval(timer); });
 
-      return { state, draft, current, dirty, ueOpen, ueReady, ueChipText, ueDot, dirtyText, isDefault, colorLabel, summaryText, presetHint, presetLabel,
+      return { state, draft, current, dirty, ueOpen, ueReady, tip, tipEl, showTip, hideTip, ueChipText, ueDot, dirtyText, isDefault, colorLabel, summaryText, presetHint, presetLabel,
         presetUnsaved, presetTuned, targetLabel, signed, clientLine, clientDot, load, save, resetDraft, resetCurrent };
     },
   };

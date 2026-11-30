@@ -46,10 +46,6 @@
 .env-tip:hover,.env-tip:focus-visible{color:var(--bg);background:var(--ink-2);outline:none}
 .env-has-tip{position:relative;cursor:help}
 .env-mark{position:relative}
-.env-tip::after,.env-preset::after,.env-has-tip::after,.env-mark::after{content:attr(data-tip);position:absolute;left:50%;top:calc(100% + 6px);transform:translateX(-50%);z-index:20;width:max-content;max-width:260px;padding:6px 8px;border-radius:var(--r-md);background:var(--ink);color:var(--bg);font-size:var(--t-xs);font-weight:400;line-height:1.5;text-align:left;white-space:normal;pointer-events:none;opacity:0;visibility:hidden;transition:opacity .12s}
-.env-tip:hover::after,.env-tip:focus-visible::after,.env-has-tip:hover::after,.env-mark:hover::after,.env-preset:hover::after{opacity:1;visibility:visible}
-.env-preset:has(.env-mark:hover)::after{opacity:0;visibility:hidden}
-.env-preset:not([data-tip])::after,.env-preset[data-tip=""]::after{display:none}
 .env-title-row{display:flex;align-items:center;gap:var(--s3);flex-wrap:wrap}
 .env-ue{position:relative}
 .env-ue-chip{display:inline-flex;align-items:center;gap:6px;padding:2px 8px;border:1px solid var(--line);border-radius:999px;background:var(--bg);color:var(--ink-2);font-size:var(--t-xs);cursor:pointer}
@@ -58,3 +54,4 @@
 .env-ue-summary{margin:0 0 var(--s2);font-size:var(--t-sm)}
 .env-check-row{display:flex;align-items:center;gap:var(--s1)}
 .env-warn{display:flex;align-items:center;gap:var(--s1)}
+.env-float-tip{position:fixed;z-index:1000;max-width:260px;padding:6px 8px;border-radius:var(--r-md);background:var(--ink);color:var(--bg);font-size:var(--t-xs);line-height:1.5;pointer-events:none;box-shadow:0 4px 16px rgba(0,0,0,.12)}

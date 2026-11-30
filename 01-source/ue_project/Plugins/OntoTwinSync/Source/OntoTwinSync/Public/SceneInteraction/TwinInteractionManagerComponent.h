@@ -160,6 +160,9 @@ public:
     void RestoreStartupView();
     /** SceneManager 首轮模型基线完成后开放人物漫游，并执行待处理的自动进入。 */
     void NotifySceneBaselineReady();
+    /** 关卡未绑定数据集或暂未连接后台时，以本地资产和关卡锚点开放漫游与小地图。 */
+    void NotifySceneStandaloneReady();
+    void RequestImmediateProjectionPoll();
     FString GetHudStatusText() const;
     FString GetHudHintText() const;
     void GetHudShortcutItems(
@@ -219,6 +222,7 @@ public:
     void NotifyRuntimeEditorBlocked();
 
 private:
+    friend class FOntoTwinUnboundLevelStandaloneTest;
     UPROPERTY()
     ATwinSceneManager* SceneManager = nullptr;
 
@@ -348,6 +352,8 @@ private:
     bool bTakeoverEnabled = true;
     bool bDefaultModeApplied = false;
     bool bSceneBaselineReady = false;
+    bool bSceneStandaloneReady = false;
+    bool bUsingLocalFallbackConfig = false;
     bool bFirstPersonCrosshairEnabled = false;
     bool bCrosshairInteractive = false;
     bool bRouteSwitchInProgress = false;
@@ -396,6 +402,8 @@ private:
     bool IsStructuralChange(const FTwinRoamingRuntimeConfig& A,
         const FTwinRoamingRuntimeConfig& B) const;
     void ApplyHotConfig(const FTwinRoamingRuntimeConfig& Config);
+    bool BuildLocalFallbackConfig(FTwinRoamingRuntimeConfig& OutConfig, FString& OutError) const;
+    void EnsureLocalFallbackConfigIfUnbound();
 
     bool EnterRoaming(FString& OutError);
     bool ResolveSpawnTransform(class UTwinCharacterAsset* CharacterAsset,

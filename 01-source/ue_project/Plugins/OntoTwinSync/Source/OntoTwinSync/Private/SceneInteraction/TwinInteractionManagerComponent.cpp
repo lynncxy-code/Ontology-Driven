@@ -497,12 +497,29 @@ void UTwinInteractionManagerComponent::TickComponent(
     bFlushingHud = false;
 }
 
+void UTwinInteractionManagerComponent::RequestImmediateProjectionPoll()
+{
+    PollAccumulator = RuntimePollInterval;
+    if (!bShuttingDown && !bRuntimeRequestInFlight)
+    {
+        PollRuntimeProjection();
+    }
+}
+
 void UTwinInteractionManagerComponent::AddProjectHeaders(
     const TSharedRef<IHttpRequest, ESPMode::ThreadSafe>& Request) const
 {
     if (!SceneManager) return;
     Request->SetHeader(TEXT("X-OntoTwin-UE-Project-Id"), SceneManager->UEProjectId);
     Request->SetHeader(TEXT("X-OntoTwin-UE-Project-Name"), SceneManager->UEProjectName);
+    if (!SceneManager->SceneId.IsEmpty())
+    {
+        Request->SetHeader(TEXT("X-OntoTwin-UE-Scene-Id"), SceneManager->SceneId);
+    }
+    if (!SceneManager->GetBoundProjectId().IsEmpty())
+    {
+        Request->SetHeader(TEXT("X-OntoTwin-Project-Id"), SceneManager->GetBoundProjectId());
+    }
     OntoTwinConnectionContext::Apply(Request, GetWorld());
 #if WITH_EDITOR
     Request->SetHeader(TEXT("X-OntoTwin-UE-Context"), TEXT("editor"));
@@ -514,6 +531,11 @@ void UTwinInteractionManagerComponent::AddProjectHeaders(
 void UTwinInteractionManagerComponent::PollRuntimeProjection()
 {
     if (bShuttingDown || !SceneManager || bRuntimeRequestInFlight) return;
+    if (!SceneManager->IsRuntimeProjectBound() && !OntoTwinConnectionContext::IsExplicit())
+    {
+        EnsureLocalFallbackConfigIfUnbound();
+        return;
+    }
     bRuntimeRequestInFlight = true;
 
     FString BaseUrl = SceneManager->BackendBaseUrl;
@@ -534,11 +556,17 @@ void UTwinInteractionManagerComponent::PollRuntimeProjection()
             if (!bWasSuccessful || !Response.IsValid())
             {
                 Self->RecordBackendFailure(TEXT("Scene Interaction backend is unreachable"));
+                Self->EnsureLocalFallbackConfigIfUnbound();
                 return;
             }
             if (Response->GetResponseCode() == 403)
             {
                 Self->bBackendOnline = true;
+                if (Self->SceneManager && !Self->SceneManager->IsRuntimeProjectBound())
+                {
+                    Self->EnsureLocalFallbackConfigIfUnbound();
+                    return;
+                }
                 Self->RuntimeState = TEXT("blocked");
                 Self->LastError = Response->GetContentAsString();
                 Self->ExitRoaming();
@@ -549,6 +577,7 @@ void UTwinInteractionManagerComponent::PollRuntimeProjection()
             {
                 Self->RecordBackendFailure(FString::Printf(
                     TEXT("Runtime projection HTTP %d"), Response->GetResponseCode()));
+                Self->EnsureLocalFallbackConfigIfUnbound();
                 return;
             }
 
@@ -567,6 +596,7 @@ void UTwinInteractionManagerComponent::PollRuntimeProjection()
     {
         bRuntimeRequestInFlight = false;
         RecordBackendFailure(TEXT("Runtime projection request could not be started"));
+        EnsureLocalFallbackConfigIfUnbound();
     }
 }
 
@@ -846,6 +876,7 @@ void UTwinInteractionManagerComponent::HandleRuntimeProjection(const TSharedPtr<
         }
     }
 
+    bUsingLocalFallbackConfig = false;
     CatalogVersion = IncomingCatalogVersion;
     if (!Incoming.bEnabled)
     {
@@ -898,6 +929,7 @@ void UTwinInteractionManagerComponent::HandleRuntimeProjection(const TSharedPtr<
         AppliedRevision = Revision;
         RuntimeToken = Token;
         ApplyHotConfig(CurrentConfig);
+        ApplyMinimapConfig(CurrentConfig.bMinimapEnabled);
     }
 }
 
@@ -952,6 +984,187 @@ void UTwinInteractionManagerComponent::ApplyHotConfig(const FTwinRoamingRuntimeC
             }
         }
         RoamingCharacter->RefreshLocomotionAnimation();
+    }
+}
+
+bool UTwinInteractionManagerComponent::BuildLocalFallbackConfig(
+    FTwinRoamingRuntimeConfig& OutConfig,
+    FString& OutError) const
+{
+    OutConfig = FTwinRoamingRuntimeConfig();
+    if (!GetWorld())
+    {
+        OutError = TEXT("Local world is unavailable");
+        return false;
+    }
+
+    TArray<FPrimaryAssetId> AssetIds;
+    UAssetManager::Get().GetPrimaryAssetIdList(FPrimaryAssetType(TEXT("TwinCharacter")), AssetIds);
+
+    struct FKnownCharacterMeta
+    {
+        const TCHAR* AssetName;
+        const TCHAR* StableId;
+        const TCHAR* Label;
+        int32 Priority;
+    };
+    static const FKnownCharacterMeta KnownCharacters[] = {
+        {TEXT("ObserverBase"), TEXT("character.observer.base"), TEXT("工人"), 0},
+        {TEXT("MannyRobot"), TEXT("character.manny.robot"), TEXT("Manny 机器人"), 1},
+        {TEXT("RenderPeopleNathan"), TEXT("character.renderpeople.nathan"), TEXT("浅蓝T恤男士"), 2},
+        {TEXT("RenderPeopleEric"), TEXT("character.renderpeople.eric"), TEXT("西装马甲男士"), 3},
+        {TEXT("RenderPeopleCarla"), TEXT("character.renderpeople.carla"), TEXT("黑西装女士"), 4},
+        {TEXT("RenderPeopleClaudia"), TEXT("character.renderpeople.claudia"), TEXT("白衬衫女士"), 5},
+        {TEXT("RenderPeopleManuel"), TEXT("character.renderpeople.manuel"), TEXT("灰T恤青年"), 6},
+        {TEXT("RenderPeopleSophia"), TEXT("character.renderpeople.sophia"), TEXT("风衣女士"), 7},
+    };
+    auto FindCharacterMeta = [](const FString& AssetName) -> const FKnownCharacterMeta*
+    {
+        for (const FKnownCharacterMeta& Item : KnownCharacters)
+        {
+            if (AssetName.Equals(Item.AssetName, ESearchCase::IgnoreCase))
+            {
+                return &Item;
+            }
+        }
+        return nullptr;
+    };
+
+    AssetIds.Sort([&FindCharacterMeta](const FPrimaryAssetId& A, const FPrimaryAssetId& B)
+    {
+        const FKnownCharacterMeta* MetaA = FindCharacterMeta(A.PrimaryAssetName.ToString());
+        const FKnownCharacterMeta* MetaB = FindCharacterMeta(B.PrimaryAssetName.ToString());
+        const int32 PriorityA = MetaA ? MetaA->Priority : 100;
+        const int32 PriorityB = MetaB ? MetaB->Priority : 100;
+        if (PriorityA != PriorityB) return PriorityA < PriorityB;
+        return A.PrimaryAssetName.LexicalLess(B.PrimaryAssetName);
+    });
+
+    FString LastValidationError;
+    auto TryAddPlayableCharacter = [&](const FString& PrimaryIdStr, const FString& AssetName)
+    {
+        const UTwinCharacterAsset* Asset = Cast<UTwinCharacterAsset>(ResolvePrimaryAsset(PrimaryIdStr));
+        if (!Asset) return;
+        FString ValidationError;
+        if (!ATwinRoamingCharacter::ValidateCharacterAsset(Asset, ValidationError))
+        {
+            LastValidationError = FString::Printf(TEXT("%s (%s)"), *PrimaryIdStr, *ValidationError);
+            UE_LOG(LogTemp, Warning, TEXT("[OntoTwin] Local fallback skipped incomplete character %s: %s"),
+                *PrimaryIdStr, *ValidationError);
+            return;
+        }
+        const FKnownCharacterMeta* Meta = FindCharacterMeta(AssetName);
+        FTwinRoamingRuntimeCharacter Entry;
+        Entry.PrimaryAssetId = PrimaryIdStr;
+        Entry.CharacterId = Meta ? FString(Meta->StableId) : (TEXT("local.") + AssetName);
+        Entry.DisplayName = Meta ? FString(Meta->Label) : AssetName;
+        OutConfig.AvailableCharacters.Add(MoveTemp(Entry));
+    };
+
+    for (const FPrimaryAssetId& Id : AssetIds)
+    {
+        TryAddPlayableCharacter(Id.ToString(), Id.PrimaryAssetName.ToString());
+    }
+
+    if (OutConfig.AvailableCharacters.IsEmpty())
+    {
+        for (const FKnownCharacterMeta& Item : KnownCharacters)
+        {
+            TryAddPlayableCharacter(
+                FString::Printf(TEXT("TwinCharacter:%s"), Item.AssetName),
+                Item.AssetName);
+        }
+    }
+
+    if (OutConfig.AvailableCharacters.IsEmpty())
+    {
+        OutError = LastValidationError.IsEmpty()
+            ? TEXT("当前 UE 工程未安装可用的人物资源（TwinCharacter），暂无法进入本地漫游")
+            : FString::Printf(TEXT("当前 UE 工程没有依赖完整的人物资源（%s）"), *LastValidationError);
+        return false;
+    }
+
+    OutConfig.bEnabled = true;
+    OutConfig.bAutoEnter = false;
+    OutConfig.DefaultCameraMode = ETwinRoamingCameraMode::NearFollow;
+    OutConfig.CharacterId = OutConfig.AvailableCharacters[0].CharacterId;
+    OutConfig.CharacterDisplayName = OutConfig.AvailableCharacters[0].DisplayName;
+    OutConfig.CharacterPrimaryAssetId = OutConfig.AvailableCharacters[0].PrimaryAssetId;
+    OutConfig.GodCamera.CameraId = StartupViewCameraId.IsEmpty()
+        ? TEXT("camera.god.default")
+        : StartupViewCameraId;
+
+    FString MinimapAnchorState;
+    OutConfig.bMinimapEnabled = FindMinimapAnchor(MinimapAnchorState) != nullptr;
+
+    const ATwinRoamingSpawnAnchor* PreferredAnchor = FindSpawnAnchor(TEXT("spawn.character.default"));
+    if (!PreferredAnchor)
+    {
+        for (TActorIterator<ATwinRoamingSpawnAnchor> It(GetWorld()); It; ++It)
+        {
+            PreferredAnchor = *It;
+            break;
+        }
+    }
+    if (PreferredAnchor)
+    {
+        OutConfig.bSpawnFromAnchor = true;
+        OutConfig.SpawnAnchorId = PreferredAnchor->SpawnId;
+        OutConfig.SpawnLocation = PreferredAnchor->GetActorLocation();
+        OutConfig.SpawnYawDeg = PreferredAnchor->GetActorRotation().Yaw;
+    }
+    else
+    {
+        OutConfig.bSpawnFromAnchor = false;
+        FVector FallbackOrigin = FVector::ZeroVector;
+        float FallbackYaw = 0.0f;
+        if (HomeGodPawn && IsValid(HomeGodPawn))
+        {
+            FallbackOrigin = HomeGodPawn->GetActorLocation();
+            FallbackYaw = HomeGodPawn->GetActorRotation().Yaw;
+        }
+        else if (PlayerController && PlayerController->PlayerCameraManager)
+        {
+            FallbackOrigin = PlayerController->PlayerCameraManager->GetCameraLocation();
+            FallbackYaw = PlayerController->PlayerCameraManager->GetCameraRotation().Yaw;
+        }
+        else if (PlayerController && PlayerController->GetPawn())
+        {
+            FallbackOrigin = PlayerController->GetPawn()->GetActorLocation();
+            FallbackYaw = PlayerController->GetPawn()->GetActorRotation().Yaw;
+        }
+        OutConfig.SpawnLocation = FVector(FallbackOrigin.X, FallbackOrigin.Y, 0.0f);
+        OutConfig.SpawnTraceOriginZCm = FallbackOrigin.Z + 200.0f;
+        OutConfig.SpawnYawDeg = FallbackYaw;
+        OutConfig.bHasZHint = true;
+        OutConfig.ZHintCm = 0.0f;
+    }
+    return true;
+}
+
+void UTwinInteractionManagerComponent::EnsureLocalFallbackConfigIfUnbound()
+{
+    if (AppliedRevision >= 0)
+    {
+        return;
+    }
+    if (bUsingLocalFallbackConfig && CurrentConfig.bEnabled && bRoamingActive)
+    {
+        return;
+    }
+    FTwinRoamingRuntimeConfig LocalConfig;
+    FString Error;
+    if (BuildLocalFallbackConfig(LocalConfig, Error))
+    {
+        CurrentConfig = MoveTemp(LocalConfig);
+        bUsingLocalFallbackConfig = true;
+        RuntimeToken = TEXT("local_standalone");
+        if (!bRoamingActive)
+        {
+            RuntimeState = TEXT("available");
+        }
+        LastError.Reset();
+        RefreshHud();
     }
 }
 
@@ -1582,6 +1795,7 @@ void UTwinInteractionManagerComponent::NotifySceneBaselineReady()
     }
 
     bSceneBaselineReady = true;
+    bSceneStandaloneReady = false;
     UE_LOG(LogTemp, Log, TEXT("OntoTwin scene baseline ready; roaming entry is now available"));
 
     if (!CurrentConfig.bEnabled || !CurrentConfig.bAutoEnter || bDefaultModeApplied)
@@ -1601,6 +1815,12 @@ void UTwinInteractionManagerComponent::NotifySceneBaselineReady()
         LastError = Error;
         UE_LOG(LogTemp, Warning, TEXT("OntoTwin delayed roaming entry failed: %s"), *Error);
     }
+}
+
+void UTwinInteractionManagerComponent::NotifySceneStandaloneReady()
+{
+    bSceneStandaloneReady = true;
+    EnsureLocalFallbackConfigIfUnbound();
 }
 
 ATwinMinimapAnchor* UTwinInteractionManagerComponent::FindMinimapAnchor(
@@ -2564,10 +2784,28 @@ bool UTwinInteractionManagerComponent::GetGodViewLookSensitivity(float& OutSensi
 bool UTwinInteractionManagerComponent::EnterRoaming(FString& OutError)
 {
     if (bRoamingActive) return true;
-    if (!bSceneBaselineReady)
+    const bool bStandaloneAllowed = bSceneStandaloneReady
+        && (!SceneManager || !SceneManager->IsRuntimeProjectBound());
+    if (!bSceneBaselineReady && !bStandaloneAllowed)
     {
         OutError = TEXT("Scene model baseline is still loading");
         return false;
+    }
+    if (bStandaloneAllowed && AppliedRevision < 0)
+    {
+        FTwinRoamingRuntimeConfig LocalConfig;
+        FString LocalError;
+        if (BuildLocalFallbackConfig(LocalConfig, LocalError))
+        {
+            CurrentConfig = MoveTemp(LocalConfig);
+            bUsingLocalFallbackConfig = true;
+            RuntimeToken = TEXT("local_standalone");
+        }
+        else
+        {
+            OutError = LocalError;
+            return false;
+        }
     }
     if (!CurrentConfig.bEnabled)
     {
@@ -4517,6 +4755,7 @@ ATwinInstance* UTwinInteractionManagerComponent::ResolveInteractionInstance(
 void UTwinInteractionManagerComponent::SendHeartbeat()
 {
     if (bShuttingDown || !SceneManager || !bBackendOnline) return;
+    if (!SceneManager->IsRuntimeProjectBound() && !OntoTwinConnectionContext::IsExplicit()) return;
 
     FString State = RuntimeState;
     FString CameraMode;
@@ -4810,8 +5049,11 @@ void UTwinInteractionManagerComponent::GetAvailableRuntimeCharacters(
     {
         if (Character.CharacterId.IsEmpty() || Character.PrimaryAssetId.IsEmpty()) continue;
         // Catalog entries are cross-project. The Dock only offers assets that
-        // are actually installed in this packaged host project.
-        if (!ResolvePrimaryAsset(Character.PrimaryAssetId)) continue;
+        // are actually installed and playable in this packaged host project.
+        const UTwinCharacterAsset* Asset = Cast<UTwinCharacterAsset>(
+            ResolvePrimaryAsset(Character.PrimaryAssetId));
+        FString ValidationError;
+        if (!Asset || !ATwinRoamingCharacter::ValidateCharacterAsset(Asset, ValidationError)) continue;
         OutCharacterIds.Add(Character.CharacterId);
         OutDisplayNames.Add(Character.DisplayName.IsEmpty()
             ? Character.CharacterId : Character.DisplayName);
@@ -4965,9 +5207,14 @@ bool UTwinInteractionManagerComponent::CompleteWebOpen(
     const bool bRuntimeReady = SceneManager
         && SceneManager->WebInteractionManager
         && SceneManager->WebInteractionManager->IsRuntimeReady();
+    const bool bLevelUnbound = SceneManager
+        && !SceneManager->IsRuntimeProjectBound()
+        && SceneManager->GetRuntimeBindingMode() == TEXT("unbound");
     LastWebInteractionMessage = bRuntimeReady
         ? FailureMessage
-        : TEXT("Web 配置尚未就绪，请稍后重试。");
+        : (bLevelUnbound
+            ? TEXT("当前关卡尚未绑定数据集，请在网页数据集卡片中绑定。")
+            : TEXT("Web 配置尚未就绪，请稍后重试。"));
     // Scene selection must stay lightweight. A failed instance-detail lookup
     // records the message for the next explicit Tab-opened Dock, but must not
     // make every click expand the runtime UI. Dock-originated actions still

@@ -88,6 +88,7 @@ public:
         TArray<int32>& OutMemberCounts) const;
 
     bool IsRuntimeReady() const { return AppliedRevision >= 0; }
+    void RequestImmediateProjectionPoll();
     bool IsWebOpen() const { return bInputCaptured && !bRuntimeEditorSuppressed; }
     bool IsPointerOverInteractiveWeb() const;
     bool CanGoBack() const { return NavigationHistory.Num() > 0; }
@@ -147,6 +148,7 @@ public:
 
 private:
     friend class FOntoTwinBusinessHighlightTest;
+    friend class FOntoTwinUnboundLevelStandaloneTest;
     UPROPERTY()
     ATwinSceneManager* SceneManager = nullptr;
 

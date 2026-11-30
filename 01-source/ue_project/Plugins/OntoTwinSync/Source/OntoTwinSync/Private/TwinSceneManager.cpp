@@ -17,6 +17,7 @@
 #include "Realtime/OntoTwinRealtimeStreamProvider.h"
 #include "UEAssetCatalogSyncComponent.h"
 #include "OntoTwinModelLoadingWidget.h"
+#include "UI/OntoTwinLevelStatusBannerWidget.h"
 #include "OntoTwinRuntimeEditorPanel.h"
 #include "OntoTwinOverlayWidget.h"
 #include "OntoTwinRuntimeGizmo.h"
@@ -293,7 +294,8 @@ void ATwinSceneManager::BeginPlay()
     InitializeDisplaySchemes();
 
     // Verify the explicit level binding before the first snapshot request.
-    // An unbound level stays blocked until the user binds it in the web console.
+    // Unbound or offline levels release the full-screen loading veil and stay
+    // usable locally while periodically re-checking for a Web-side binding.
     CheckInitialBindingStatus();
 
     FString RealtimeEnabledOverride;
@@ -445,6 +447,7 @@ void ATwinSceneManager::EndPlay(const EEndPlayReason::Type EndPlayReason)
     }
     ClearOverlaySelection();
     DismissModelLoadingWidget();
+    DismissLevelStatusBanner();
 
     if (RuntimeGizmo && IsValid(RuntimeGizmo))
     {
@@ -1724,7 +1727,7 @@ void ATwinSceneManager::SetPollTimerInterval(float IntervalSeconds, float FirstD
 
 void ATwinSceneManager::EnsureModelLoadingWidget()
 {
-    if (bInitialModelBaselineReady || bRuntimeEditMode || ModelLoadingWidget)
+    if (bInitialModelBaselineReady || bRuntimeEditMode || bStartupLoadingSuspended || ModelLoadingWidget)
     {
         return;
     }
@@ -1754,6 +1757,7 @@ void ATwinSceneManager::UpdateInitialModelLoadingProgress(const int32 Completed,
     {
         return;
     }
+    bStartupLoadingSuspended = false;
     EnsureModelLoadingWidget();
     if (ModelLoadingWidget)
     {
@@ -1769,6 +1773,8 @@ void ATwinSceneManager::CompleteInitialModelBaseline(const int32 Total)
     }
 
     bInitialModelBaselineReady = true;
+    bStartupLoadingSuspended = false;
+    DismissLevelStatusBanner();
     if (ModelLoadingWidget)
     {
         ModelLoadingWidget->ShowComplete(Total);
@@ -1809,6 +1815,104 @@ void ATwinSceneManager::DismissModelLoadingWidget()
     {
         ModelLoadingWidget->RemoveFromParent();
         ModelLoadingWidget = nullptr;
+    }
+}
+
+void ATwinSceneManager::UpdateLevelStatusBanner(
+    const EOntoTwinLevelBannerKind Kind,
+    const FString& Message)
+{
+    const uint8 NextKind = static_cast<uint8>(Kind);
+    if (Kind != EOntoTwinLevelBannerKind::Hidden && NextKind != LastLevelBannerKind)
+    {
+        LastLevelBannerKind = NextKind;
+        bLevelStatusBannerDismissedByUser = false;
+    }
+
+    if (Kind == EOntoTwinLevelBannerKind::Hidden
+        || Message.IsEmpty()
+        || bRuntimeEditMode
+        || bLevelStatusBannerDismissedByUser)
+    {
+        if (LevelStatusBannerWidget)
+        {
+            LevelStatusBannerWidget->SetBannerState(EOntoTwinLevelBannerKind::Hidden, FString());
+        }
+        return;
+    }
+
+    if (!LevelStatusBannerWidget)
+    {
+        APlayerController* PlayerController = UGameplayStatics::GetPlayerController(this, 0);
+        if (!PlayerController)
+        {
+            return;
+        }
+        LevelStatusBannerWidget = CreateWidget<UOntoTwinLevelStatusBannerWidget>(
+            PlayerController, UOntoTwinLevelStatusBannerWidget::StaticClass());
+        if (!LevelStatusBannerWidget)
+        {
+            return;
+        }
+        const TWeakObjectPtr<ATwinSceneManager> WeakThis(this);
+        LevelStatusBannerWidget->OnDismissClicked = [WeakThis]()
+        {
+            if (ATwinSceneManager* Self = WeakThis.Get())
+            {
+                Self->bLevelStatusBannerDismissedByUser = true;
+                Self->UpdateLevelStatusBanner(EOntoTwinLevelBannerKind::Hidden, FString());
+            }
+        };
+        LevelStatusBannerWidget->AddToViewport(845);
+    }
+
+    LevelStatusBannerWidget->SetBannerState(Kind, Message);
+}
+
+void ATwinSceneManager::DismissLevelStatusBanner()
+{
+    LastLevelBannerKind = static_cast<uint8>(EOntoTwinLevelBannerKind::Hidden);
+    bLevelStatusBannerDismissedByUser = false;
+    if (LevelStatusBannerWidget)
+    {
+        LevelStatusBannerWidget->RemoveFromParent();
+        LevelStatusBannerWidget = nullptr;
+    }
+}
+
+void ATwinSceneManager::EnterStandaloneLevelReadyState(
+    const EOntoTwinLevelBannerKind Kind,
+    const FString& Message)
+{
+    bStartupLoadingSuspended = true;
+    GetWorldTimerManager().ClearTimer(ModelLoadingDismissTimer);
+    DismissModelLoadingWidget();
+    UpdateLevelStatusBanner(Kind, Message);
+    if (InteractionManager)
+    {
+        InteractionManager->NotifySceneStandaloneReady();
+    }
+}
+
+void ATwinSceneManager::ResumeBoundDatasetLoading()
+{
+    bStartupLoadingSuspended = false;
+    DismissLevelStatusBanner();
+    if (!bInitialModelBaselineReady && !bRuntimeEditMode)
+    {
+        EnsureModelLoadingWidget();
+    }
+    if (InteractionManager)
+    {
+        InteractionManager->RequestImmediateProjectionPoll();
+    }
+    if (WebInteractionManager)
+    {
+        WebInteractionManager->RequestImmediateProjectionPoll();
+    }
+    if (!bRequestInFlight && !bRuntimeEditMode)
+    {
+        PollBackend();
     }
 }
 
@@ -1952,8 +2056,16 @@ void ATwinSceneManager::ScheduleBindingStatusCheck(float DelaySeconds)
 {
     if (!GetWorld()) return;
     if (GetWorldTimerManager().IsTimerActive(RuntimeProjectBindingRetryTimerHandle)) return;
-    const float Delay = FMath::Clamp(DelaySeconds * FMath::Pow(2.0f,
-        static_cast<float>(FMath::Min(RuntimeBindingRetryAttempt++, 5))), 2.0f, 60.0f);
+    float Delay = FMath::Max(1.0f, DelaySeconds);
+    if (bRuntimeBindingConflict)
+    {
+        Delay = FMath::Clamp(DelaySeconds * FMath::Pow(2.0f,
+            static_cast<float>(FMath::Min(RuntimeBindingRetryAttempt++, 5))), 5.0f, 60.0f);
+    }
+    else
+    {
+        Delay = FMath::Clamp(DelaySeconds, 2.0f, 5.0f);
+    }
     GetWorldTimerManager().SetTimer(
         RuntimeProjectBindingRetryTimerHandle,
         FTimerDelegate::CreateWeakLambda(this, [this]()
@@ -2006,27 +2118,42 @@ void ATwinSceneManager::CheckInitialBindingStatus()
         {
             if (IsBoundBindingMode(Mode))
             {
+                const bool bWasBound = SceneManager->bRuntimeProjectBound;
+                FString IncomingProjectId = SceneManager->BoundProjectId;
+                if (Root.IsValid())
+                {
+                    Root->TryGetStringField(TEXT("project_id"), IncomingProjectId);
+                }
+                const bool bProjectChanged = IncomingProjectId != SceneManager->BoundProjectId;
+                SceneManager->BoundProjectId = IncomingProjectId;
                 SceneManager->bRuntimeProjectBound = true;
                 SceneManager->RuntimeBindingRetryAttempt = 0;
                 SceneManager->bRuntimeBindingConflict = false;
                 SceneManager->bRuntimeCanSave = false;
                 Root->TryGetBoolField(TEXT("can_write"), SceneManager->bRuntimeCanSave);
                 SceneManager->RuntimeBindingMode = Mode;
-                if (Root.IsValid())
-                {
-                    Root->TryGetStringField(TEXT("project_id"), SceneManager->BoundProjectId);
-                }
                 UE_LOG(LogTemp, Log, TEXT("[UE绑定] UE 工程已与后端项目绑定 (mode=%s, project_id=%s)"),
                        *Mode, *SceneManager->BoundProjectId);
                 SceneManager->SyncUEAssetCatalog();
                 SceneManager->UpdateRuntimeEditorPanel();
+                if (!bWasBound || bProjectChanged || SceneManager->bStartupLoadingSuspended)
+                {
+                    SceneManager->ResumeBoundDatasetLoading();
+                }
             }
             else if (Mode == TEXT("unbound"))
             {
                 SceneManager->bRuntimeProjectBound = false;
+                if (!OntoTwinConnectionContext::IsExplicit())
+                {
+                    SceneManager->BoundProjectId.Empty();
+                }
                 SceneManager->RuntimeBindingMode = TEXT("unbound");
                 SceneManager->bRuntimeCanSave = false;
                 SceneManager->RuntimeStatusMessage = TEXT("关卡尚未绑定，请在网页数据集卡片中选择关卡绑定");
+                SceneManager->EnterStandaloneLevelReadyState(
+                    EOntoTwinLevelBannerKind::Unbound,
+                    TEXT("该关卡尚未绑定数据集 · 可在网页数据集卡片中绑定，或按 F10 打开网页"));
                 SceneManager->UpdateRuntimeEditorPanel();
                 SceneManager->ScheduleBindingStatusCheck(5.0f);
             }
@@ -2036,6 +2163,9 @@ void ATwinSceneManager::CheckInitialBindingStatus()
                 UE_LOG(LogTemp, Warning,
                        TEXT("[UE绑定] 收到未知绑定模式: %s（本轮不启动快照轮询），5 秒后重新检查"),
                        *Mode);
+                SceneManager->EnterStandaloneLevelReadyState(
+                    EOntoTwinLevelBannerKind::Unbound,
+                    TEXT("该关卡尚未完成数据集绑定核对 · 正在自动重查"));
                 SceneManager->ScheduleBindingStatusCheck(5.0f);
             }
         }
@@ -2043,12 +2173,24 @@ void ATwinSceneManager::CheckInitialBindingStatus()
         {
             if (Code == -1)
             {
-                UE_LOG(LogTemp, Display, TEXT("[UE绑定] 后端尚未就绪，将在 2 秒后重试检查绑定..."));
-                SceneManager->ScheduleBindingStatusCheck(2.0f);
+                UE_LOG(LogTemp, Display, TEXT("[UE绑定] 后端尚未就绪，将在 3 秒后重试检查绑定..."));
+                if (!SceneManager->bRuntimeProjectBound)
+                {
+                    SceneManager->EnterStandaloneLevelReadyState(
+                        EOntoTwinLevelBannerKind::BackendOffline,
+                        TEXT("暂未连接 OntoTwin 后台，正在自动重连…（关卡本地功能可用）"));
+                }
+                SceneManager->ScheduleBindingStatusCheck(3.0f);
             }
             else
             {
                 UE_LOG(LogTemp, Warning, TEXT("[UE绑定] 检查绑定状态失败 (Code=%d)，将在 5 秒后重试..."), Code);
+                if (!SceneManager->bRuntimeProjectBound)
+                {
+                    SceneManager->EnterStandaloneLevelReadyState(
+                        EOntoTwinLevelBannerKind::Unbound,
+                        FString::Printf(TEXT("无法核对关卡绑定（HTTP %d），正在自动重试…"), Code));
+                }
                 SceneManager->ScheduleBindingStatusCheck(5.0f);
             }
         }
@@ -3340,6 +3482,10 @@ void ATwinSceneManager::EnterRuntimeEditMode()
     }
     bRuntimeEditMode = true;
     DismissModelLoadingWidget();
+    if (LevelStatusBannerWidget)
+    {
+        LevelStatusBannerWidget->SetBannerState(EOntoTwinLevelBannerKind::Hidden, FString());
+    }
     RuntimeStatusMessage = TEXT("运行时编辑已开启");
     SetPollTimerInterval(EditModePollInterval, EditModePollInterval);
 
@@ -3416,7 +3562,27 @@ void ATwinSceneManager::FinishExitRuntimeEditMode()
     }
 
     bRuntimeEditMode = false;
-    EnsureModelLoadingWidget();
+    if (bRuntimeProjectBound)
+    {
+        DismissLevelStatusBanner();
+        EnsureModelLoadingWidget();
+    }
+    else if (RuntimeBindingMode == TEXT("unbound"))
+    {
+        EnterStandaloneLevelReadyState(
+            EOntoTwinLevelBannerKind::Unbound,
+            TEXT("该关卡尚未绑定数据集 · 可在网页数据集卡片中绑定，或按 F10 打开网页"));
+    }
+    else if (bStartupLoadingSuspended)
+    {
+        EnterStandaloneLevelReadyState(
+            EOntoTwinLevelBannerKind::BackendOffline,
+            TEXT("暂未连接 OntoTwin 后台，正在自动重连…（关卡本地功能可用）"));
+    }
+    else
+    {
+        EnsureModelLoadingWidget();
+    }
     RuntimeUndoStack.Reset();
     RuntimeRedoStack.Reset();
     RuntimeBusinessConfig.Reset();
@@ -3977,24 +4143,43 @@ void ATwinSceneManager::CheckRuntimeBindingStatus()
             {
                 if (IsBoundBindingMode(Mode))
                 {
+                    const bool bWasBound = Self->bRuntimeProjectBound;
+                    FString IncomingProjectId = Self->BoundProjectId;
+                    if (Root.IsValid())
+                    {
+                        Root->TryGetStringField(TEXT("project_id"), IncomingProjectId);
+                    }
+                    const bool bProjectChanged = IncomingProjectId != Self->BoundProjectId;
+                    Self->BoundProjectId = IncomingProjectId;
                     Self->bRuntimeProjectBound = true;
+                    Self->bStartupLoadingSuspended = false;
+                    Self->DismissLevelStatusBanner();
                     Self->RuntimeBindingMode = Mode;
                     Self->bRuntimeCanSave = false;
                     Root->TryGetBoolField(TEXT("can_write"), Self->bRuntimeCanSave);
                     Self->bRuntimeBindingConflict = false;
                     Self->RuntimeBindingRetryAttempt = 0;
-                    if (Root.IsValid())
-                    {
-                        Root->TryGetStringField(TEXT("project_id"), Self->BoundProjectId);
-                    }
                     Self->RuntimeStatusMessage = TEXT("UE 工程绑定匹配");
+                    if (!bWasBound || bProjectChanged)
+                    {
+                        Self->SyncUEAssetCatalog();
+                        if (Self->InteractionManager) Self->InteractionManager->RequestImmediateProjectionPoll();
+                        if (Self->WebInteractionManager) Self->WebInteractionManager->RequestImmediateProjectionPoll();
+                        if (!Self->bRequestInFlight) Self->PollBackend();
+                    }
                 }
                 else if (Mode == TEXT("unbound"))
                 {
                     Self->RuntimeBindingMode = TEXT("unbound");
                     Self->bRuntimeProjectBound = false;
+                    Self->bStartupLoadingSuspended = true;
+                    if (!OntoTwinConnectionContext::IsExplicit())
+                    {
+                        Self->BoundProjectId.Empty();
+                    }
                     Self->bRuntimeCanSave = false;
                     Self->RuntimeStatusMessage = TEXT("关卡尚未绑定，请在网页设置关卡绑定");
+                    Self->ScheduleBindingStatusCheck(5.0f);
                 }
                 else
                 {

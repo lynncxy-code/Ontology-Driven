@@ -206,12 +206,29 @@ void UOntoTwinWebInteractionComponent::TickComponent(
     }
 }
 
+void UOntoTwinWebInteractionComponent::RequestImmediateProjectionPoll()
+{
+    PollAccumulator = RuntimePollInterval;
+    if (!bRuntimeRequestInFlight && !bShuttingDown)
+    {
+        PollRuntimeProjection();
+    }
+}
+
 void UOntoTwinWebInteractionComponent::AddProjectHeaders(
     const TSharedRef<IHttpRequest, ESPMode::ThreadSafe>& Request) const
 {
     if (!SceneManager) return;
     Request->SetHeader(TEXT("X-OntoTwin-UE-Project-Id"), SceneManager->UEProjectId);
     Request->SetHeader(TEXT("X-OntoTwin-UE-Project-Name"), SceneManager->UEProjectName);
+    if (!SceneManager->SceneId.IsEmpty())
+    {
+        Request->SetHeader(TEXT("X-OntoTwin-UE-Scene-Id"), SceneManager->SceneId);
+    }
+    if (!SceneManager->GetBoundProjectId().IsEmpty())
+    {
+        Request->SetHeader(TEXT("X-OntoTwin-Project-Id"), SceneManager->GetBoundProjectId());
+    }
     OntoTwinConnectionContext::Apply(Request, GetWorld());
 #if WITH_EDITOR
     Request->SetHeader(TEXT("X-OntoTwin-UE-Context"), TEXT("editor"));
@@ -223,6 +240,10 @@ void UOntoTwinWebInteractionComponent::AddProjectHeaders(
 void UOntoTwinWebInteractionComponent::PollRuntimeProjection()
 {
     if (bRuntimeRequestInFlight || bShuttingDown || !SceneManager) return;
+    if (!SceneManager->IsRuntimeProjectBound() && !OntoTwinConnectionContext::IsExplicit())
+    {
+        return;
+    }
     bRuntimeRequestInFlight = true;
     FString BaseUrl = SceneManager->BackendBaseUrl;
     BaseUrl.RemoveFromEnd(TEXT("/"));

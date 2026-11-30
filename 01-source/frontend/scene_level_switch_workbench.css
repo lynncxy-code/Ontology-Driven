@@ -1,0 +1,38 @@
+/* 4.7 NEW-14 关卡切换配置页（interaction.html?feature=levels），沿用 ontotwin-ui 的黑白灰 token。 */
+.lvl-workspace{flex:1;min-height:0;overflow:auto;background:var(--bg-2)}
+.lvl-console{max-width:960px;margin:0 auto;padding:var(--s6)}
+.lvl-topbar{display:flex;align-items:flex-start;justify-content:space-between;gap:var(--s4);margin-bottom:var(--s4)}
+.lvl-title{display:flex;flex-direction:column;gap:2px}
+.lvl-eyebrow{font-size:var(--t-md);font-weight:600;color:var(--ink);display:inline-flex;align-items:center;gap:var(--s1)}
+.lvl-program{font-size:var(--t-xs);color:var(--ink-3)}
+.lvl-actions{display:flex;align-items:center;gap:var(--s2);flex-wrap:wrap;justify-content:flex-end}
+.lvl-save-state{font-size:var(--t-xs);color:var(--ink-3)}
+.lvl-save-state.dirty{color:var(--warn)}
+.lvl-card{background:var(--bg);border:1px solid var(--line);border-radius:var(--r-lg);padding:var(--s2) var(--s4)}
+.lvl-table{width:100%;border-collapse:collapse;font-size:var(--t-sm)}
+.lvl-table th{text-align:left;font-weight:500;color:var(--ink-3);font-size:var(--t-xs);padding:var(--s2) var(--s2);border-bottom:1px solid var(--line)}
+.lvl-table td{padding:var(--s3) var(--s2);border-bottom:1px solid var(--line);vertical-align:top}
+.lvl-table tr:last-child td{border-bottom:none}
+.lvl-table tbody tr:hover{background:var(--bg-3)}
+.lvl-row-current td:first-child{box-shadow:inset 2px 0 0 var(--ink)}
+.lvl-row-error td:first-child{box-shadow:inset 2px 0 0 var(--danger)}
+.lvl-level{font-weight:600;color:var(--ink);display:flex;align-items:center;gap:var(--s2)}
+.lvl-current{font-size:var(--t-xs);font-weight:500;line-height:1.4;padding:0 6px;border-radius:999px;border:1px solid var(--ink);color:var(--ink)}
+.lvl-sub{font-size:var(--t-xs);color:var(--ink-3);word-break:break-all;margin-top:2px}
+.lvl-muted{color:var(--ink-3)}
+.lvl-readonly{color:var(--ink-2)}
+.lvl-select{width:auto;min-width:132px}
+.lvl-num{white-space:nowrap}
+.lvl-duration{width:64px;text-align:right}
+.lvl-unit{font-size:var(--t-xs);color:var(--ink-3);margin-left:4px}
+.lvl-switch{display:inline-flex;align-items:center;gap:6px;cursor:pointer}
+.lvl-switch input{accent-color:var(--ink)}
+.lvl-switch.disabled{cursor:default;color:var(--ink-2)}
+.lvl-error{color:var(--danger);font-size:var(--t-xs);margin-top:4px}
+.lvl-foot{margin:var(--s2) var(--s2) var(--s1)}
+.lvl-link{border:none;background:none;padding:0;margin-left:6px;color:var(--ink);text-decoration:underline;font-size:var(--t-xs);cursor:pointer}
+.lvl-empty{padding:var(--s8);text-align:center;color:var(--ink-2)}
+.lvl-tip{display:inline-flex;align-items:center;justify-content:center;width:12px;height:12px;border-radius:50%;background:var(--bg-3);font-size:9px;font-weight:600;line-height:1;color:var(--ink-3);cursor:help;vertical-align:middle;margin-left:4px}
+.lvl-tip:hover,.lvl-tip:focus-visible{color:var(--bg);background:var(--ink-2);outline:none}
+.lvl-float-tip{position:fixed;z-index:1000;max-width:280px;padding:6px 8px;border-radius:var(--r-md);background:var(--ink);color:var(--bg);font-size:var(--t-xs);line-height:1.5;pointer-events:none;box-shadow:0 4px 16px rgba(0,0,0,.12)}
+@media(max-width:900px){.lvl-topbar{flex-direction:column}.lvl-actions{justify-content:flex-start}}

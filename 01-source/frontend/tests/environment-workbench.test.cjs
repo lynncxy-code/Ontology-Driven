@@ -12,7 +12,7 @@ for (const shell of ['nexus48.html', 'nexus.html']) {
     assert.match(read(shell), /\/interaction\?nexus=true&feature=environment/, `${shell} lacks 环境 menu`);
 }
 const interaction = read('interaction.html');
-assert.match(interaction, /\['roaming','routes','web','environment'\]\.includes\(requestedFeature\)/);
+assert.match(interaction, /\['roaming','routes','web','environment'(,'[a-z]+')*\]\.includes\(requestedFeature\)/);
 assert.match(interaction, /<script src="\/scene_environment_workbench\.js"><\/script>/);
 assert.match(interaction, /EnvironmentWorkbench:window\.OntoTwinEnvironmentWorkbench/);
 

@@ -48,6 +48,7 @@ public class OntoTwinSync : ModuleRules
 			"Json",
 			"JsonUtilities",
 			"MediaAssets",
+			"MoviePlayer",
 			"Niagara",
 			"SlateRHIRenderer",
 			"UMG",

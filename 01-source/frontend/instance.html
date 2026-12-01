@@ -1483,7 +1483,7 @@ createApp({
                     ue_level: String(raw.ue_level || '').trim(),
                     streaming: raw.streaming && typeof raw.streaming === 'object' ? raw.streaming : {},
                     registered: raw.registered === true,
-                    count: counts.get(id) || Number(raw.instance_count || 0),
+                    count: counts.has(id) ? counts.get(id) : (instances.value.length ? 0 : Number(raw.instance_count || 0)),
                 });
             }
             for (const [id, count] of counts.entries()) {

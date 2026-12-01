@@ -133,7 +133,7 @@ public:
                         {
                             return FText::FromString(TEXT("灯光 · ") + OntoTwinPlacedLight::TypeLabel(LightType()));
                         })
-                        .ToolTipText(FText::FromString(TEXT("灯的参数改完立即保存，约 1 秒同步到网页；位置和朝向跟着“保存修改”走")))
+                        .ToolTipText(FText::FromString(TEXT("灯的参数改完立即保存，约 1 秒同步到后台；位置和朝向跟着“保存修改”走")))
                     ]
                     + SVerticalBox::Slot().AutoHeight()[Grid]
                 ]

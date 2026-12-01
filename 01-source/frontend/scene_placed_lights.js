@@ -1,8 +1,8 @@
 (function registerPlacedLightsPanel(global) {
   "use strict";
 
-  // 4.7 NEW-16 摆放的灯：「环境」页下半部分。灯在 UE 的 F10 里摆放和删除；
-  // 网页只按房间分组管理开关、亮度、颜色、名称和房间，每次修改立即保存。
+  // 4.7 NEW-16 摆放的灯：「环境」页下半区通宽卡片。灯在 UE 的 F10 里摆放和删除；
+  // 后台按房间分组管理开关、亮度、颜色、名称和房间，每次修改立即保存。
   const { reactive, computed, onMounted, onBeforeUnmount, watch } = Vue;
   const POLL_MS = 3000;
   const UNASSIGNED = "";
@@ -11,22 +11,27 @@
     props: { revision: { type: Number, default: 0 } },
     emits: ["toast", "limits-saved"],
     template: `
-      <section class="env-card env-lights" @focusin="flags.editing=true" @focusout="flags.editing=false">
+      <section class="env-card" @focusin="flags.editing=true" @focusout="flags.editing=false">
         <div class="env-card-head">
-          <h2 class="env-card-title">摆放的灯（{{ state.lights.length }}）
-            <span class="env-tip" tabindex="0" data-env-tip="修改后约 1 秒内在 UE 里生效。新增、移动和删除灯请到 UE 的 F10。">?</span>
-          </h2>
-          <div class="env-light-bulk" v-if="state.lights.length">
-            <button class="btn btn-sm" :disabled="busy" @click="switchAll(state.lights, true)">全部开</button>
-            <button class="btn btn-sm" :disabled="busy" @click="switchAll(state.lights, false)">全部关</button>
+          <div class="env-card-title-wrap">
+            <h2 class="env-card-title">摆放的灯（{{ state.lights.length }}）
+              <span class="env-tip" tabindex="0" data-env-tip="每项修改立即保存，约 1 秒内在 UE 里生效。新增、移动和删除灯请到 UE 的 F10。">?</span>
+            </h2>
+            <span class="env-chip-subtle">即时生效</span>
+          </div>
+          <div class="env-light-head-right">
+            <div class="env-light-usage">
+              <span :class="{over: overLights}">已用 {{ state.usage.lights }} / {{ state.limits.max_lights }} 盏<template v-if="overLights">（超限，不能再新增）</template></span>
+              <span :class="{over: overShadows}">阴影 {{ state.usage.shadowed }} / {{ state.limits.max_shadowed }} 盏<template v-if="overShadows">（超限，不能再打开阴影）</template></span>
+            </div>
+            <button class="btn btn-ghost btn-sm" type="button" @click="flags.limitsOpen=!flags.limitsOpen" :aria-expanded="flags.limitsOpen">上限</button>
+            <div class="env-light-bulk" v-if="state.lights.length">
+              <button class="btn btn-sm" :disabled="busy" @click="switchAll(state.lights, true)">全部开</button>
+              <button class="btn btn-sm" :disabled="busy" @click="switchAll(state.lights, false)">全部关</button>
+            </div>
           </div>
         </div>
 
-        <div class="env-light-usage">
-          <span :class="{over: overLights}">已用 {{ state.usage.lights }} / {{ state.limits.max_lights }} 盏<template v-if="overLights">（超限，不能再新增）</template></span>
-          <span :class="{over: overShadows}">阴影 {{ state.usage.shadowed }} / {{ state.limits.max_shadowed }} 盏<template v-if="overShadows">（超限，不能再打开阴影）</template></span>
-          <button class="btn btn-ghost btn-sm" type="button" @click="flags.limitsOpen=!flags.limitsOpen" :aria-expanded="flags.limitsOpen">上限</button>
-        </div>
         <div v-if="flags.limitsOpen" class="env-light-limits">
           <label>总灯数 <input class="field" type="number" min="0" :max="state.options.max_lights[1]" step="1" v-model.number="limitDraft.max_lights"></label>
           <label>阴影灯 <input class="field" type="number" min="0" :max="state.options.max_shadowed[1]" step="1" v-model.number="limitDraft.max_shadowed"></label>
@@ -34,48 +39,73 @@
           <button class="btn btn-sm" :disabled="busy||!limitsChanged" @click="saveLimits">保存上限</button>
         </div>
 
-        <div v-if="state.loading" class="env-empty">正在读取摆放的灯…</div>
-        <div v-else-if="state.loadError" class="env-empty"><p>{{ state.loadError }}</p><button class="btn btn-sm" @click="load">重新读取</button></div>
-        <div v-else-if="!state.lights.length" class="env-light-none">还没有摆放的灯</div>
-        <div v-else class="env-light-groups">
-          <div v-for="group in groups" :key="group.key" class="env-light-group">
-            <div class="env-light-group-head">
-              <button type="button" class="env-light-fold" :aria-expanded="!folded[group.key]" @click="folded[group.key]=!folded[group.key]">
-                <span class="env-light-caret" :class="{open:!folded[group.key]}"></span>{{ group.label }}（{{ group.lights.length }}）
-              </button>
-              <span class="env-light-group-actions">
-                <button class="btn btn-ghost btn-sm" :disabled="busy" @click="switchAll(group.lights, true)">本组开</button>
-                <button class="btn btn-ghost btn-sm" :disabled="busy" @click="switchAll(group.lights, false)">本组关</button>
-              </span>
+        <div class="env-card-body env-card-body-tight">
+          <div v-if="state.loading" class="env-empty">正在读取摆放的灯…</div>
+          <div v-else-if="state.loadError" class="env-empty"><p>{{ state.loadError }}</p><button class="btn btn-sm" @click="load">重新读取</button></div>
+          <div v-else-if="!state.lights.length" class="env-light-none">
+            <div>还没有摆放的灯</div>
+            <p>在 UE 中按 F10 打开模型库「灯光」页签即可拖入摆放，摆好后会自动出现在这里。</p>
+          </div>
+          <div v-else class="env-light-groups">
+            <div v-for="group in groups" :key="group.key" class="env-light-group">
+              <div class="env-light-group-head">
+                <button type="button" class="env-light-fold" :aria-expanded="!folded[group.key]" @click="folded[group.key]=!folded[group.key]">
+                  <span class="env-light-caret" :class="{open:!folded[group.key]}"></span>
+                  <span>{{ group.label }}</span>
+                  <span class="env-light-count">（{{ group.lights.length }}）</span>
+                </button>
+                <span class="env-light-group-actions">
+                  <button class="btn btn-ghost btn-sm" :disabled="busy" @click="switchAll(group.lights, true)">本组开</button>
+                  <button class="btn btn-ghost btn-sm" :disabled="busy" @click="switchAll(group.lights, false)">本组关</button>
+                </span>
+              </div>
+              <div v-if="!folded[group.key]" class="env-light-table-wrap">
+                <table class="env-light-table">
+                  <thead>
+                    <tr>
+                      <th>名称</th>
+                      <th>类型</th>
+                      <th>开关</th>
+                      <th>亮度</th>
+                      <th>颜色</th>
+                      <th>所属房间</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr v-for="item in group.lights" :key="item.id" :class="{off:!item.light.enabled}">
+                      <td class="env-light-name">
+                        <input class="field" :value="item.display_name" maxlength="255" aria-label="名称"
+                          @change="rename(item, $event)">
+                      </td>
+                      <td class="env-light-kind-cell">
+                        <span class="env-light-kind">{{ typeLabel(item.light.light_type) }}<span v-if="item.light.cast_shadows" class="env-chip-subtle">阴影</span></span>
+                      </td>
+                      <td class="env-light-switch-cell">
+                        <label class="env-check"><input type="checkbox" :checked="item.light.enabled" :disabled="busy" @change="send(item, {light:{enabled:$event.target.checked}})">{{ item.light.enabled ? '开' : '关' }}</label>
+                      </td>
+                      <td class="env-light-intensity-cell">
+                        <span class="env-light-intensity">
+                          <input class="field" type="number" min="0" :max="state.options.intensity_lm[1]" step="100"
+                            :value="item.light.intensity_lm" aria-label="亮度（流明）" @change="setIntensity(item, $event)">
+                          <span class="env-muted" data-env-tip="单位流明。普通办公室吸顶灯约 800，十几米高的厂房要几万。">lm</span>
+                        </span>
+                      </td>
+                      <td class="env-light-color-cell">
+                        <select class="field" :value="item.light.color" aria-label="颜色" @change="send(item, {light:{color:$event.target.value}})">
+                          <option v-for="color in state.options.colors" :key="color.id" :value="color.id">{{ color.label }}</option>
+                        </select>
+                      </td>
+                      <td class="env-light-zone-cell">
+                        <select class="field" :value="item.zone_id||''" aria-label="房间" @change="send(item, {zone_id:$event.target.value||null})">
+                          <option value="">未分配</option>
+                          <option v-for="zone in state.zones" :key="zone.zone_id" :value="zone.zone_id">{{ zone.path }}</option>
+                        </select>
+                      </td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
             </div>
-            <table v-if="!folded[group.key]" class="env-light-table">
-              <tbody>
-                <tr v-for="item in group.lights" :key="item.id" :class="{off:!item.light.enabled}">
-                  <td class="env-light-name">
-                    <input class="field" :value="item.display_name" maxlength="255" aria-label="名称"
-                      @change="rename(item, $event)">
-                  </td>
-                  <td class="env-light-kind">{{ typeLabel(item.light.light_type) }}<span v-if="item.light.cast_shadows" class="env-tag">阴影</span></td>
-                  <td><label class="env-check"><input type="checkbox" :checked="item.light.enabled" :disabled="busy" @change="send(item, {light:{enabled:$event.target.checked}})">{{ item.light.enabled ? '开' : '关' }}</label></td>
-                  <td class="env-light-intensity">
-                    <input class="field" type="number" min="0" :max="state.options.intensity_lm[1]" step="100"
-                      :value="item.light.intensity_lm" aria-label="亮度（流明）" @change="setIntensity(item, $event)">
-                    <span class="env-muted" data-env-tip="单位流明。普通办公室吸顶灯约 800，十几米高的厂房要几万。">lm</span>
-                  </td>
-                  <td>
-                    <select class="field" :value="item.light.color" aria-label="颜色" @change="send(item, {light:{color:$event.target.value}})">
-                      <option v-for="color in state.options.colors" :key="color.id" :value="color.id">{{ color.label }}</option>
-                    </select>
-                  </td>
-                  <td>
-                    <select class="field" :value="item.zone_id||''" aria-label="房间" @change="send(item, {zone_id:$event.target.value||null})">
-                      <option value="">未分配</option>
-                      <option v-for="zone in state.zones" :key="zone.zone_id" :value="zone.zone_id">{{ zone.path }}</option>
-                    </select>
-                  </td>
-                </tr>
-              </tbody>
-            </table>
           </div>
         </div>
       </section>`,

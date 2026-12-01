@@ -2,6 +2,7 @@ import copy
 from collections import Counter
 
 from project_store import ProjectMismatch
+from scene_presentation.placed_lights import is_placed_light
 from web_interaction.validators import ID_RE, ZONE_LEVELS, validate_zone_hierarchy, zone_catalog
 
 
@@ -100,9 +101,10 @@ class ZoneManagementService:
     def summary(self):
         project = self._active_project()
         instances = project.get("instances") or {}
+        visible_instances = [inst for inst in instances.values() if not is_placed_light(inst)]
         counts = Counter()
         unassigned_count = 0
-        for instance in instances.values():
+        for instance in visible_instances:
             zone_id = str((instance or {}).get("zone_id") or "").strip()
             if zone_id:
                 counts[zone_id] += 1
@@ -136,7 +138,7 @@ class ZoneManagementService:
             "project_id": project.get("id"),
             "zones": zones,
             "unassigned_count": unassigned_count,
-            "total_instances": len(instances),
+            "total_instances": len(visible_instances),
         }
 
     def save_catalog(self, payload):

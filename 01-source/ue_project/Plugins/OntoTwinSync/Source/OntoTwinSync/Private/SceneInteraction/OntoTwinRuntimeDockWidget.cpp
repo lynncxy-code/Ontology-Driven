@@ -1788,7 +1788,7 @@ void UOntoTwinRuntimeDockWidget::BuildEnvironmentPanel()
         USizeBox::StaticClass(), TEXT("RuntimeDockRestoreWebLightingBounds"));
     RestoreWebLightingBounds->SetHeightOverride(30.0f);
     RestoreWebLightingBounds->AddChild(MakeButton(
-        TEXT("RuntimeDockRestoreWebLighting"), TEXT("恢复网页设定"),
+        TEXT("RuntimeDockRestoreWebLighting"), TEXT("恢复后台设定"),
         EOntoTwinRuntimeDockAction::RestoreWebLighting, FString(), INDEX_NONE, true));
     RestoreWebLightingBounds->SetVisibility(ESlateVisibility::Collapsed);
     StatusRow->AddChildToHorizontalBox(RestoreWebLightingBounds)->SetVerticalAlignment(VAlign_Center);
@@ -1861,7 +1861,7 @@ void UOntoTwinRuntimeDockWidget::BuildEnvironmentPanel()
         USizeBox::StaticClass(), TEXT("RuntimeDockRestoreWebWeatherBounds"));
     RestoreWebWeatherBounds->SetHeightOverride(30.0f);
     RestoreWebWeatherBounds->AddChild(MakeButton(
-        TEXT("RuntimeDockRestoreWebWeather"), TEXT("恢复网页设定"),
+        TEXT("RuntimeDockRestoreWebWeather"), TEXT("恢复后台设定"),
         EOntoTwinRuntimeDockAction::RestoreWebWeather, FString(), INDEX_NONE, true));
     RestoreWebWeatherBounds->SetVisibility(ESlateVisibility::Collapsed);
     WeatherStatusRow->AddChildToHorizontalBox(RestoreWebWeatherBounds)->SetVerticalAlignment(VAlign_Center);
@@ -1896,17 +1896,17 @@ void UOntoTwinRuntimeDockWidget::UpdateEnvironmentState()
     else if (Environment->IsTemporary())
     {
         Status = Environment->HasWebSettings()
-            ? FString::Printf(TEXT("临时：%s（网页设定为：%s）"),
+            ? FString::Printf(TEXT("临时：%s（后台设定为：%s）"),
                 *UOntoTwinEnvironmentComponent::PresetLabel(Effective),
                 *UOntoTwinEnvironmentComponent::PresetLabel(Environment->GetWebPreset()))
-            : FString::Printf(TEXT("临时：%s（未连接网页设定，恢复后回到关卡原样）"),
+            : FString::Printf(TEXT("临时：%s（未连接后台设定，恢复后回到关卡原样）"),
                 *UOntoTwinEnvironmentComponent::PresetLabel(Effective));
     }
     else
     {
         Status = FString::Printf(TEXT("当前：%s%s"),
             *UOntoTwinEnvironmentComponent::PresetLabel(Effective),
-            Environment->HasWebSettings() ? TEXT("（网页设定）") : TEXT(""));
+            Environment->HasWebSettings() ? TEXT("（后台设定）") : TEXT(""));
     }
     LightingStatusText->SetText(FText::FromString(Status));
     if (RestoreWebLightingBounds)
@@ -1959,17 +1959,17 @@ void UOntoTwinRuntimeDockWidget::UpdateWeatherState(const UOntoTwinEnvironmentCo
     else if (Environment->IsWeatherTemporary())
     {
         Status = Environment->HasWebWeather()
-            ? FString::Printf(TEXT("天气临时：%s（网页设定为：%s）"),
+            ? FString::Printf(TEXT("天气临时：%s（后台设定为：%s）"),
                 *UOntoTwinEnvironmentComponent::WeatherLabel(Effective),
                 *UOntoTwinEnvironmentComponent::WeatherLabel(Environment->GetWebWeather()))
-            : FString::Printf(TEXT("天气临时：%s（未连接网页设定，恢复后回到晴）"),
+            : FString::Printf(TEXT("天气临时：%s（未连接后台设定，恢复后回到晴）"),
                 *UOntoTwinEnvironmentComponent::WeatherLabel(Effective));
     }
     else
     {
         Status = FString::Printf(TEXT("天气当前：%s%s"),
             *UOntoTwinEnvironmentComponent::WeatherLabel(Effective),
-            Environment->HasWebWeather() ? TEXT("（网页设定）") : TEXT(""));
+            Environment->HasWebWeather() ? TEXT("（后台设定）") : TEXT(""));
     }
     WeatherStatusText->SetText(FText::FromString(Status));
     WeatherStatusText->SetColorAndOpacity(FSlateColor(bAvailable

@@ -720,8 +720,8 @@ def register_tenant_routes(app, project_store=None):
                     raise ApiError(403, "无权访问该工厂", "forbidden")
                 cur.execute(
                     """SELECT p.id,p.name,p.created_at,p.schema_version,p.status,
-                              (SELECT count(*) FROM object_type o WHERE o.project_id=p.id AND o.deleted_at IS NULL),
-                              (SELECT count(*) FROM instance i WHERE i.project_id=p.id AND i.deleted_at IS NULL),
+                              (SELECT count(*) FROM object_type o WHERE o.project_id=p.id AND o.deleted_at IS NULL AND COALESCE(o.rid, '') <> 'ontotwin.placed_light'),
+                              (SELECT count(*) FROM instance i WHERE i.project_id=p.id AND i.deleted_at IS NULL AND COALESCE(i.object_type_rid, '') NOT IN ('ontotwin.scene_object', 'ontotwin.placed_light')),
                               b.ue_project_name, b.scene_name, b.bound_ue_id, b.scene_key
                          FROM project p
                          LEFT JOIN (

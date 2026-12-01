@@ -22,12 +22,26 @@ vm.runInContext(read('vendor/vue-3.3.4.global.prod.js'), runtime);
 runtime.Vue = runtime.Vue || runtime.window.Vue;
 runtime.window.Vue = runtime.Vue;
 vm.runInContext(`var Vue = this.Vue;`, runtime);
+vm.runInContext(read('scene_placed_lights.js').replace('})(window);', '})(this.window);'), runtime);
 vm.runInContext(read('scene_environment_workbench.js').replace('})(window);', '})(this.window);'), runtime);
 const component = runtime.window.OntoTwinEnvironmentWorkbench;
+const placedLightsComponent = runtime.window.OntoTwinPlacedLightsPanel;
 assert.ok(component, 'component registered');
-assert.doesNotMatch(component.template, /[\u{1F300}-\u{1FAFF}✅❌]/u, 'no emoji');
-assert.doesNotMatch(component.template, /\btitle="/, 'no native tooltips');
-runtime.Vue.compile(component.template); // throws on template syntax errors
+assert.ok(placedLightsComponent, 'placed lights component registered');
+for (const tpl of [component.template, placedLightsComponent.template]) {
+    assert.doesNotMatch(tpl, /[\u{1F300}-\u{1FAFF}✅❌]/u, 'no emoji');
+    assert.doesNotMatch(tpl, /\btitle="/, 'no native tooltips');
+    assert.doesNotMatch(tpl, /网页设定/, 'uses 后台设定 instead of 网页设定');
+    runtime.Vue.compile(tpl); // throws on template syntax errors
+}
+const envCss = read('scene_environment_workbench.css');
+assert.doesNotMatch(envCss, /inset 0 0 0 1px var\(--ink\)/, 'no heavy double black outline on active option');
+assert.match(envCss, /\.env-global-grid/, 'global lighting and weather share top section grid');
+// Top global grid places weather alongside global lighting above placed lights.
+assert.ok(
+    component.template.indexOf('aria-label="天气"') < component.template.indexOf('<placed-lights-panel'),
+    'weather sits with global lighting above placed lights',
+);
 
 // Mount with a fake axios to check the multi-UE summary wording (D35).
 const environment = {
@@ -70,8 +84,8 @@ vm.runInContext('var axios = this.axios; var document = this.document; var setIn
     scope.run(() => { exposed = component.setup({}, { emit: () => {} }); });
     await exposed.load();
     assert.equal(exposed.summaryText.value, '2 台 UE 在线，其中 1 台临时切到了夜晚。');
-    assert.equal(exposed.clientLine(environment.runtime.clients[1]), '当前：夜晚（临时切换，网页设定为：关卡原样）');
-    assert.equal(exposed.clientLine(environment.runtime.clients[0]), '当前：关卡原样，与网页设定一致');
+    assert.equal(exposed.clientLine(environment.runtime.clients[1]), '当前：夜晚（临时切换，后台设定为：关卡原样）');
+    assert.equal(exposed.clientLine(environment.runtime.clients[0]), '当前：关卡原样，与后台设定一致');
     assert.equal(exposed.dirty.value, false);
     // Switching preset shows that preset's own values, not the previous slider position.
     assert.equal(exposed.current.value.exposure_bias, 0);
@@ -158,7 +172,7 @@ vm.runInContext('var axios = this.axios; var document = this.document; var setIn
             environment_revision: 4, missing_targets: [], weather_available: false, weather_type: 'clear', weather_intensity: 'medium' }] };
     assert.equal(w.weatherGray.value, true);
     assert.equal(w.strengthEnabled.value, false);
-    assert.equal(w.clientLine(w.state.runtime.clients[0]), '当前：关卡原样，与网页设定一致；未安装天气插件');
+    assert.equal(w.clientLine(w.state.runtime.clients[0]), '当前：关卡原样，与后台设定一致；未安装天气插件');
     // Two UEs, one with the plugin and temporarily on heavy snow.
     w.state.runtime = { online_count: 2, temporary_count: 1, baked_lighting: false,
         weather: { state: 'some', reporting_count: 2, available_count: 1 },
@@ -172,7 +186,7 @@ vm.runInContext('var axios = this.axios; var document = this.document; var setIn
     assert.equal(w.weatherGray.value, false);
     assert.equal(w.weatherPartial.value, '1 台 UE 未安装天气插件');
     assert.equal(w.summaryText.value, '2 台 UE 在线，其中 1 台临时切到了雪 · 大。');
-    assert.equal(w.clientLine(w.state.runtime.clients[1]), '当前：关卡原样，与网页设定一致；天气临时：雪 · 大');
+    assert.equal(w.clientLine(w.state.runtime.clients[1]), '当前：关卡原样，与后台设定一致；天气临时：雪 · 大');
     assert.equal(w.clientDot(w.state.runtime.clients[1]), 'dot-warn', 'weather temporary shows warning dot');
     // Returning from rain/heavy to clear when saved is already clear/medium is not dirty.
     w.state.savedWeather = { type: 'clear', intensity: 'medium' };

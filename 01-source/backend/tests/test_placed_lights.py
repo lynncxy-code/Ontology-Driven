@@ -238,6 +238,18 @@ def test_lights_stay_out_of_device_lists_business_views_and_exports(client, boun
     assert not any(iid in path for path in paths)
     listed = next(item for item in bound.list_projects() if item["id"] == "p_test")
     assert listed["instance_count"] == 1  # the device, not the light
+    expected_types = sum(1 for rid in project["object_types"] if rid != TYPE_RID)
+    assert listed["type_count"] == expected_types  # excludes ontotwin.placed_light
+    # OPT-14: zone summary also excludes placed lights (even when a room has only lights).
+    bound.transact_project("p_test", lambda p: p["zones"].update(
+        {"office": {"zone_id": "office", "name": "办公室", "parent_zone_id": "f2", "level": "room"}}))
+    resp, _ = create(client, "spot", zone_id="office")
+    assert resp.status_code == 201
+    zones_summary = client.get("/api/v2/zones", headers=HEADERS).get_json()
+    by_id = {z["id"]: z for z in zones_summary["zones"]}
+    assert by_id["meeting"]["instance_count"] == 1
+    assert by_id["office"]["instance_count"] == 0
+    assert zones_summary["total_instances"] == 1
 
 
 def test_dataset_export_import_keeps_lights_without_warnings(bound, tmp_path):

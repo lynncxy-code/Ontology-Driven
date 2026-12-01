@@ -515,7 +515,7 @@ class ProjectStore:
                     "name": p.get("name"),
                     "created_at": p.get("created_at"),
                     "schema_version": p.get("schema_version", 1),
-                    "type_count": len(p.get("object_types") or {}),
+                    "type_count": sum(1 for rid in (p.get("object_types") or {}) if rid != "ontotwin.placed_light"),
                     "instance_count": len(insts),
                     "zone_count": len(zones),
                     "unzoned_instance_count": unzoned,

@@ -6,7 +6,11 @@
 #include "Engine/World.h"
 #include "OntoTwinLevelSwitchSettings.generated.h"
 
-/** One level artists allow users to switch to (4.7 NEW-14, PRD 1.2). */
+/**
+ * One level entry (4.7 NEW-14, PRD 1.2). Since OPT-16 the platform decides which
+ * levels are switchable; an entry here only adds a preview picture, or the map
+ * of a custom scene id the platform does not know the path of yet.
+ */
 USTRUCT(BlueprintType)
 struct ONTOTWINSYNC_API FOntoTwinSwitchableLevel
 {
@@ -23,16 +27,16 @@ struct ONTOTWINSYNC_API FOntoTwinSwitchableLevel
     UPROPERTY(EditAnywhere, Category="Level", meta=(DisplayName="场景编号"))
     FString SceneId;
 
-    /** Shown in the Tab panel dropdown and on the cover page, e.g. 标准厂房. */
-    UPROPERTY(EditAnywhere, Category="Level", meta=(DisplayName="显示名称"))
+    /** OPT-16: no longer used; the name comes from the web page (后台). */
+    UPROPERTY(EditAnywhere, Category="Level", meta=(DisplayName="显示名称（已由后台配置取代，不再生效）"))
     FString DisplayName;
 
     /** Cover-page picture. Empty = the platform default backdrop. */
     UPROPERTY(EditAnywhere, Category="Level", meta=(DisplayName="预览图"))
     TSoftObjectPtr<UTexture2D> PreviewImage;
 
-    /** Order in the dropdown (ascending). */
-    UPROPERTY(EditAnywhere, Category="Level", meta=(DisplayName="排序"))
+    /** OPT-16: no longer used; the platform orders the list. */
+    UPROPERTY(EditAnywhere, Category="Level", meta=(DisplayName="排序（已由后台配置取代，不再生效）"))
     int32 SortOrder = 0;
 };
 
@@ -47,7 +51,8 @@ struct ONTOTWINSYNC_API FOntoTwinResolvedLevel
 
 /**
  * Project Settings > Plugins > OntoTwin 关卡切换 (stored in DefaultGame.ini).
- * An empty list keeps the Tab panel exactly as before: no level dropdown.
+ * Optional since OPT-16 (D40): only preview pictures, and the map of a custom
+ * scene id as a fallback. Which levels show up is decided on the web page.
  */
 UCLASS(Config=Game, DefaultConfig, meta=(DisplayName="OntoTwin 关卡切换"))
 class ONTOTWINSYNC_API UOntoTwinLevelSwitchSettings : public UDeveloperSettings
@@ -65,6 +70,9 @@ public:
 
     /** The configured entry for a map package (PIE prefix already removed), if any. */
     static bool FindByMapPackage(const FString& MapPackage, FOntoTwinResolvedLevel& OutLevel);
+
+    /** The configured entry whose scene id (or map package) matches, if any. */
+    static bool FindBySceneId(const FString& SceneId, FOntoTwinResolvedLevel& OutLevel);
 
     /** The configured scene id for a map package; empty when the map is not listed or has no explicit id. */
     static FString ConfiguredSceneId(const FString& MapPackage);

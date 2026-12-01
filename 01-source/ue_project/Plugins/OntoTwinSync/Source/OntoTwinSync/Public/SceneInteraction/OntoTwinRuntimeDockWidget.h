@@ -309,10 +309,16 @@ private:
     UPROPERTY()
     UOntoTwinRuntimeDockButton* EnterSpaceButton = nullptr;
 
-    // 4.7 NEW-14: the level row exists only when project settings list levels.
+    // 4.7 NEW-14 / OPT-16: the level dropdown (row shown only while the platform list has another level).
     UPROPERTY()
     UOntoTwinLevelComboBox* LevelSelector = nullptr;
     bool bLevelSelectorDirty = false;
+    // OPT-16: the level row exists from the start and is shown only while the
+    // platform list has another level; it follows the list generation.
+    UPROPERTY(Transient)
+    TObjectPtr<USizeBox> LevelRowBox = nullptr;
+    bool bLevelRowShown = false;
+    int32 SeenLevelGeneration = INDEX_NONE;
 
     UPROPERTY()
     UWrapBox* BusinessList = nullptr;
@@ -407,6 +413,7 @@ private:
     void UpdateSpaceSummary();
     void RefreshSpaceSelector();
     void RefreshLevelSelector();
+    void UpdateLevelRow();
     void BuildBusinessPanel();
     void BuildRoamingPanel();
     void BuildEnvironmentPanel();

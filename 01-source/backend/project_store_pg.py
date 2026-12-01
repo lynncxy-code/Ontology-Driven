@@ -510,6 +510,41 @@ class ProjectStorePG(ProjectStore):
                     self._current, self._dirty = previous, dirty_before
             return result
 
+    def transact_projects(self, pids, updater):
+        """Read-modify-write several projects in ONE transaction (OPT-16).
+
+        Rows are locked in id order so two callers never deadlock; the updater
+        gets ``{pid: working_copy}`` and either every project is saved or none.
+        """
+        pids = sorted({str(pid) for pid in pids if pid})
+        with self._lock:
+            previous, dirty_before = self._current, self._dirty
+            workings = {}
+            try:
+                with pg.get_conn() as conn, conn.transaction():
+                    with conn.cursor() as cur:
+                        cur.execute(
+                            'SELECT id FROM project WHERE id = ANY(%s) AND deleted_at IS NULL ORDER BY id FOR UPDATE',
+                            (pids,),
+                        )
+                        found = {row[0] for row in cur.fetchall()}
+                    missing = [pid for pid in pids if pid not in found]
+                    if missing:
+                        raise ValueError(f'project not found: {missing[0]}')
+                    for pid in pids:
+                        workings[pid] = copy.deepcopy(self._read_project(pid, conn))
+                    result = updater(workings)
+                    for pid in pids:
+                        self._current = workings[pid]
+                        self._save_current(conn)
+            except Exception:
+                self._current, self._dirty = previous, dirty_before
+                raise
+            self._current, self._dirty = previous, dirty_before
+            if self._active_id in workings:
+                self._current = workings[self._active_id]
+            return result
+
     def _soft_delete_absent_instances(self):
         """按当前内存实例集合收敛 PG 实例表。仅用于明确的删除/重铸造操作。"""
         if not self._current:

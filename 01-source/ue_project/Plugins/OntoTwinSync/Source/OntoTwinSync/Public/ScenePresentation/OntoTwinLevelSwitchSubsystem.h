@@ -15,7 +15,7 @@ struct FSlateDynamicImageBrush;
 
 enum class EOntoTwinLevelBindingState : uint8
 {
-    Unknown,    // never asked, or the lookup failed ("状态未知")
+    Unknown,    // not in the platform list (e.g. a console switch to any map)
     Querying,
     Bound,
     Unbound
@@ -29,11 +29,13 @@ struct ONTOTWINSYNC_API FOntoTwinLevelTransitionConfig
     bool bShowProgress = true;
 };
 
-/** One row of the Tab panel level dropdown. */
+/** One row of the Tab panel level dropdown (OPT-16: from the platform list). */
 struct ONTOTWINSYNC_API FOntoTwinLevelOption
 {
     FOntoTwinResolvedLevel Level;
     bool bCurrent = false;
+    /** The web page's "默认打开" level (D42). */
+    bool bDefault = false;
     EOntoTwinLevelBindingState State = EOntoTwinLevelBindingState::Unknown;
     FString ProjectName;
     FOntoTwinLevelTransitionConfig Transition;
@@ -83,13 +85,20 @@ public:
     virtual void Initialize(FSubsystemCollectionBase& Collection) override;
     virtual void Deinitialize() override;
 
+    /**
+     * OPT-16: true when the platform list has at least one level besides the
+     * current one. Never fetched a list (offline from the start): false.
+     */
     bool HasLevels() const;
     TArray<FOntoTwinLevelOption> GetOptions() const;
     FString CurrentLevelDisplayName() const;
-    /** Bumped whenever binding states change, so the dropdown can relabel. */
+    /** Bumped whenever the list changes, so the Tab panel can show / hide / relabel the row. */
     int32 GetStatusGeneration() const { return StatusGeneration; }
 
-    /** Called when the dropdown opens: one read-only batch lookup for all levels. */
+    /**
+     * Fetch the level list again (Space tab shown, dropdown opened). A failed
+     * fetch keeps the last list (PRD 1.2).
+     */
     void RefreshStatuses();
     /**
      * Entry point from the dropdown: switches right away (OPT-13, no plain
@@ -136,6 +145,9 @@ private:
 
     void SendStatusQuery(TFunction<void()> OnDone);
     void OnStatusResponse(FHttpRequestPtr Request, FHttpResponsePtr Response, bool bSucceeded, int32 Generation);
+    /** D42: once per program start, enter the web page's default level. */
+    void MaybeEnterDefaultLevel();
+    static bool AutoDefaultAllowed();
 
     TSharedPtr<IOntoTwinLevelTransition> ResolveTransition(FString& InOutMode) const;
 
@@ -153,13 +165,15 @@ private:
     bool bScreenMessagesWereEnabled = true;
     bool bWaitingLogged = false;
 
-    struct FStatus
-    {
-        EOntoTwinLevelBindingState State = EOntoTwinLevelBindingState::Unknown;
-        FString ProjectName;
-        FOntoTwinLevelTransitionConfig Transition;
-    };
-    TMap<FString, FStatus> StatusBySceneId;
+    // OPT-16: the list comes from POST /api/v2/scene-presentation/levels.
+    TArray<FOntoTwinLevelOption> PlatformLevels;
+    bool bListLoaded = false;
+    bool bListQueryPending = true;   // new map: fetch once the scene manager is up
+    FString PlatformCurrentName;
+    // D42 default level: one try per program start, only shortly after the first map.
+    bool bAutoDefaultDone = false;
+    bool bAutoDefaultSwitch = false;
+    double FirstMapTime = 0.0;
     int32 StatusGeneration = 0;
     int32 QueryGeneration = 0;
     TArray<TFunction<void()>> QueryWaiters;

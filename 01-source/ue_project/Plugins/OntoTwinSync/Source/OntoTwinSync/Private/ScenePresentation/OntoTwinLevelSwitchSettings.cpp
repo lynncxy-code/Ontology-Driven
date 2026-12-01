@@ -51,6 +51,19 @@ bool UOntoTwinLevelSwitchSettings::FindByMapPackage(const FString& MapPackage, F
     return false;
 }
 
+bool UOntoTwinLevelSwitchSettings::FindBySceneId(const FString& SceneId, FOntoTwinResolvedLevel& OutLevel)
+{
+    for (const FOntoTwinResolvedLevel& Level : ResolvedLevels())
+    {
+        if (Level.SceneId == SceneId || Level.MapPackage == SceneId)
+        {
+            OutLevel = Level;
+            return true;
+        }
+    }
+    return false;
+}
+
 FString UOntoTwinLevelSwitchSettings::ConfiguredSceneId(const FString& MapPackage)
 {
     for (const FOntoTwinSwitchableLevel& Entry : GetDefault<UOntoTwinLevelSwitchSettings>()->Levels)

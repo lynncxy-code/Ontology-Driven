@@ -1228,10 +1228,12 @@ void UOntoTwinRuntimeDockWidget::BuildSpacePanel()
     CastChecked<USizeBoxSlot>(SpaceBreadcrumb->Slot)->SetVerticalAlignment(VAlign_Center);
     Panel->AddChildToVerticalBox(Location);
 
-    // 4.7 NEW-14: levels are the top tier (关卡 -> 楼栋 -> 楼层 -> 房间). No
-    // configured levels: no row, the tab looks exactly as before.
+    // 4.7 NEW-14: levels are the top tier (关卡 -> 楼栋 -> 楼层 -> 房间).
+    // OPT-16: the list comes from the platform after the panel is built, so the
+    // row always exists and is only shown while there is another level to go to;
+    // otherwise the tab looks exactly as before.
     const UOntoTwinLevelSwitchSubsystem* Levels = UOntoTwinLevelSwitchSubsystem::Get(this);
-    if (Levels && Levels->HasLevels())
+    if (Levels)
     {
         UHorizontalBox* LevelRow = WidgetTree->ConstructWidget<UHorizontalBox>(
             UHorizontalBox::StaticClass(), TEXT("RuntimeDockLevelRow"));
@@ -1248,9 +1250,11 @@ void UOntoTwinRuntimeDockWidget::BuildSpacePanel()
         UHorizontalBoxSlot* LevelSlot = LevelRow->AddChildToHorizontalBox(WrapSpaceControl(LevelSelector));
         LevelSlot->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
         LevelSlot->SetPadding(FMargin(8.0f, 0.0f, 0.0f, 0.0f));
-        UVerticalBoxSlot* LevelRowSlot = Panel->AddChildToVerticalBox(WrapSpaceControl(LevelRow));
+        LevelRowBox = WrapSpaceControl(LevelRow);
+        UVerticalBoxSlot* LevelRowSlot = Panel->AddChildToVerticalBox(LevelRowBox);
         LevelRowSlot->SetPadding(FMargin(0.0f, 8.0f, 0.0f, 0.0f));
-        RefreshLevelSelector();
+        SeenLevelGeneration = Levels->GetStatusGeneration();
+        UpdateLevelRow();
     }
 
     UHorizontalBox* TargetRow = WidgetTree->ConstructWidget<UHorizontalBox>(
@@ -1999,9 +2003,20 @@ void UOntoTwinRuntimeDockWidget::NativeTick(
         bSpaceSelectorsDirty = false;
         RefreshSpaceSelector();
     }
+    if (const UOntoTwinLevelSwitchSubsystem* Levels = UOntoTwinLevelSwitchSubsystem::Get(this);
+        Levels && Levels->GetStatusGeneration() != SeenLevelGeneration)
+    {
+        // OPT-16: the platform list changed (arrived, refreshed, a level added or
+        // left out). Never rebuild under an open menu: that would close it.
+        if (!LevelSelector || !LevelSelector->IsOpen())
+        {
+            SeenLevelGeneration = Levels->GetStatusGeneration();
+            UpdateLevelRow();
+        }
+    }
     if (bLevelSelectorDirty)
     {
-        // Switching waits for the confirmation dialog: show the current level again.
+        // A dialog may keep the user on this level: show the current level again.
         bLevelSelectorDirty = false;
         RefreshLevelSelector();
     }
@@ -2249,10 +2264,17 @@ void UOntoTwinRuntimeDockWidget::SetExitConfirmOpen(const bool bOpen)
 void UOntoTwinRuntimeDockWidget::SetActiveTab(int32 TabIndex)
 {
     for (UOntoTwinSpaceComboBox* Selector : SpaceSelectors) Selector->CloseMenu();
+    const int32 PreviousTab = ActiveTabIndex;
     ActiveTabIndex = FMath::Clamp(TabIndex, 0, 3);
     if (ContentSwitcher)
     {
         ContentSwitcher->SetActiveWidgetIndex(ActiveTabIndex);
+    }
+    // OPT-16: showing 「空间」 fetches the level list, so a level bound on the
+    // web meanwhile shows up even while the row is hidden.
+    if (ActiveTabIndex == 1 && PreviousTab != 1)
+    {
+        if (UOntoTwinLevelSwitchSubsystem* Levels = UOntoTwinLevelSwitchSubsystem::Get(this)) Levels->RefreshStatuses();
     }
     UpdateTabStyles();
     UpdateRoamingState();
@@ -2389,19 +2411,24 @@ FString UOntoTwinRuntimeDockWidget::LevelOptionLabel(const FString& MapPackage) 
     for (const FOntoTwinLevelOption& Option : Levels->GetOptions())
     {
         if (Option.Level.MapPackage != MapPackage) continue;
-        FString State;
-        switch (Option.State)
-        {
-        case EOntoTwinLevelBindingState::Bound:
-            State = TEXT("数据集：") + (Option.ProjectName.IsEmpty() ? FString(TEXT("已绑定")) : Option.ProjectName);
-            break;
-        case EOntoTwinLevelBindingState::Unbound: State = TEXT("未绑定"); break;
-        case EOntoTwinLevelBindingState::Querying: State = TEXT("查询中…"); break;
-        default: State = TEXT("状态未知"); break;
-        }
-        return Option.Level.DisplayName + TEXT("  ·  ") + State;
+        // OPT-16: every listed level is bound; name it by its dataset.
+        return Option.ProjectName.IsEmpty() ? Option.Level.DisplayName
+            : Option.Level.DisplayName + TEXT("  ·  数据集：") + Option.ProjectName;
     }
     return MapPackage;
+}
+
+void UOntoTwinRuntimeDockWidget::UpdateLevelRow()
+{
+    const UOntoTwinLevelSwitchSubsystem* Levels = UOntoTwinLevelSwitchSubsystem::Get(this);
+    bLevelRowShown = Levels && Levels->HasLevels();
+    if (LevelRowBox)
+    {
+        // The content height follows the desired size, so the dock resizes by itself.
+        LevelRowBox->SetVisibility(bLevelRowShown ? ESlateVisibility::SelfHitTestInvisible : ESlateVisibility::Collapsed);
+    }
+    if (bLevelRowShown) RefreshLevelSelector();
+    UpdateSpaceSummary();
 }
 
 void UOntoTwinRuntimeDockWidget::RefreshLevelSelector()
@@ -2493,7 +2520,7 @@ void UOntoTwinRuntimeDockWidget::UpdateSpaceSummary()
 {
     // Browsing a target never changes the committed current location.
     FString Current = TEXT("当前位置：") + JoinPathNames(CurrentZonePath, ZoneIds, ZoneNames);
-    if (LevelSelector)
+    if (LevelSelector && bLevelRowShown)
     {
         if (const UOntoTwinLevelSwitchSubsystem* Levels = UOntoTwinLevelSwitchSubsystem::Get(this))
             Current = TEXT("当前位置：") + Levels->CurrentLevelDisplayName() + TEXT("  /  ")

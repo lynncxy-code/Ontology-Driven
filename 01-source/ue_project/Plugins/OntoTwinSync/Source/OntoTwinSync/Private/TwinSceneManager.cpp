@@ -1725,6 +1725,15 @@ void ATwinSceneManager::AddUEProjectHeaders(TSharedRef<IHttpRequest, ESPMode::Th
         HttpRequest->SetHeader(TEXT("X-OntoTwin-Project-Id"), BoundProjectId);
     }
     const UWorld* World = GetWorld();
+    // 4.7 OPT-16 (D44): the real map package path (PIE prefix removed), so the
+    // platform knows where a custom scene id lives. Identity stays the scene id.
+    const FString MapPath = UOntoTwinLevelSwitchSettings::MapPackageOf(World);
+    bool bAsciiMapPath = !MapPath.IsEmpty();
+    for (const TCHAR Ch : MapPath) bAsciiMapPath &= Ch >= 32 && Ch < 127;
+    if (bAsciiMapPath)
+    {
+        HttpRequest->SetHeader(TEXT("X-OntoTwin-Map-Path"), MapPath);
+    }
     HttpRequest->SetHeader(TEXT("X-OntoTwin-UE-Context"),
         World && World->WorldType == EWorldType::PIE ? TEXT("pie") :
         (World && World->WorldType == EWorldType::Editor ? TEXT("editor") : TEXT("runtime")));

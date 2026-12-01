@@ -3075,7 +3075,8 @@ static FAutoConsoleCommandWithWorldAndArgs GDockEnvironmentDemoCommand(
     }));
 
 // NEW-14 developer check: the 「空间」tab with the level row, the open level
-// dropdown with binding states, and the confirmation / missing-map dialogs.
+// dropdown with binding states, the missing-map dialog, then picking another
+// level, which switches right away (OPT-13).
 // Screenshots with UI under Saved/Screenshots/NEW14/; optional "quit".
 static FAutoConsoleCommandWithWorldAndArgs GDockLevelDemoCommand(
     TEXT("ot.Dock.LevelDemo"),
@@ -3116,11 +3117,9 @@ static FAutoConsoleCommandWithWorldAndArgs GDockLevelDemoCommand(
                 case 1: Shot(TEXT("dock_space_levels.png")); break;
                 case 2: Dock->DebugOpenLevelMenu(); break;
                 case 3: Shot(TEXT("dock_level_menu.png")); break;
-                case 4: if (Other) Dock->HandleDockAction(EOntoTwinRuntimeDockAction::SelectLevel, Other->Level.MapPackage, INDEX_NONE); break;
-                case 5: Shot(TEXT("dialog_confirm.png")); break;
-                case 6: Levels->DismissDialog(); if (!Missing.IsEmpty()) Levels->RequestSwitch(Missing); break;
-                case 7: if (!Missing.IsEmpty()) Shot(TEXT("dialog_missing_map.png")); break;
-                case 8: Levels->DismissDialog(); break;
+                case 4: if (!Missing.IsEmpty()) Levels->RequestSwitch(Missing); break;
+                case 5: if (!Missing.IsEmpty()) Shot(TEXT("dialog_missing_map.png")); break;
+                case 6: Levels->DismissDialog(); if (Other) Dock->HandleDockAction(EOntoTwinRuntimeDockAction::SelectLevel, Other->Level.MapPackage, INDEX_NONE); break;
                 default:
                     if (bQuit) GEngine->Exec(DemoWorld, TEXT("quit"));
                     return false;

@@ -56,3 +56,25 @@ test('periodic refresh catches errors, retries and avoids hidden, modal or menu-
   r.document.hidden=true; await r.refreshProjects(); assert.equal(count,2);
   r.document.hidden=false; r.document.querySelector=()=>({}); await r.refreshProjects(); assert.equal(count,2);
 });
+test('scene binding native dialog clears browser thick border and matches modal chrome', () => {
+  const bindingJs = fs.readFileSync(path.join(__dirname, '../scene_binding.js'), 'utf8');
+  new vm.Script(bindingJs);
+  assert.match(html, /dialog\.modal\{[^}]*border:0/);
+  assert.match(html, /dialog\.modal::backdrop\{[^}]*background:/);
+  for (const marker of ['class="modal-head"', 'id="sceneBindingTitle"', 'id="sceneBindingClose"', 'id="sceneBindingTarget"', 'id="sceneBindingChoice"', 'id="sceneBindingStatus"', 'id="sceneBindingCancel"', 'id="sceneBindingSave"']) {
+    assert.ok(bindingJs.includes(marker), marker);
+  }
+});
+test('frontend organization-region-dataset hierarchy uses 区域 instead of 工厂', async () => {
+  const accountHtml = fs.readFileSync(path.join(__dirname, '../account48.html'), 'utf8');
+  const accountCtxJs = fs.readFileSync(path.join(__dirname, '../account_context.js'), 'utf8');
+  new vm.Script(accountCtxJs);
+  assert.ok(!accountHtml.includes('工厂'));
+  assert.ok(!accountHtml.includes('>厂<'));
+  assert.ok(accountHtml.includes('选择区域') && accountHtml.includes('按组织 → 区域 → 数据集选择'));
+  assert.ok(accountCtxJs.includes('切换组织／区域') && !accountCtxJs.includes('切换组织／工厂'));
+  assert.ok(html.includes('切换组织／区域') && html.includes('选择区域') && html.includes('← 返回区域') && html.includes('当前组织与区域'));
+  const r = runtime([]);
+  await r.loadProjects();
+  assert.ok(r.elements['#projects'].innerHTML.includes('当前区域还没有数据集'));
+});

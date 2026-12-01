@@ -90,6 +90,7 @@ class ONTOTWINSYNC_API ATwinSceneManager : public AActor
 public:
     ATwinSceneManager();
     virtual void PostLoad() override;
+    virtual void PostActorCreated() override;
 
     /** Project-configured mutually exclusive exhibits. Definitions remain in the database. */
     UFUNCTION(BlueprintCallable, Category="OntoTwin|DisplaySchemes")
@@ -543,6 +544,8 @@ public:
 
 private:
     friend class FOntoTwinRecoveredUiTest;
+    /** Reads [OntoTwin.Connection] from DefaultGame.ini over serialized level values. */
+    void ApplyDeploymentSettings();
     // ── 内部状态 ─────────────────────────────────────────────────────────
 
     /** 轮询定时器句柄 */
@@ -970,6 +973,7 @@ private:
     friend class FCheckLiveLocalModel;
     friend class FCheckPlacementControls;
     friend class FOntoTwinUnboundLevelStandaloneTest;
+    friend class FOntoTwinLevelBindingPriorityTest;
     void ExitRuntimeEditMode();
     bool StartRuntimeEditorCamera(APlayerController* PlayerController, const FTransform& CameraTransform, float Fov);
     void StopRuntimeEditorCamera(APlayerController* PlayerController);

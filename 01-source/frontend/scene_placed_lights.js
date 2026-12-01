@@ -13,16 +13,11 @@
     template: `
       <section class="env-card" @focusin="flags.editing=true" @focusout="flags.editing=false" @keydown.esc="closeDeleteModal">
         <div class="env-card-head">
-          <div class="env-card-title-wrap">
-            <h2 class="env-card-title">摆放的灯（{{ state.lights.length }}）
-              <span class="env-tip" tabindex="0" data-env-tip="每项修改立即保存，约 1 秒内在 UE 里生效。可在这里调参或删入回收站；新增与移动灯请到 UE 的 F10。">?</span>
-            </h2>
-            <span class="env-chip-subtle">即时生效</span>
-          </div>
+          <h2 class="env-card-title">摆放的灯（{{ state.lights.length }}）</h2>
           <div class="env-light-head-right">
             <div class="env-light-usage">
-              <span :class="{over: overLights}">已用 {{ state.usage.lights }} / {{ state.limits.max_lights }} 盏<template v-if="overLights">（超限，不能再新增）</template></span>
-              <span :class="{over: overShadows}">阴影 {{ state.usage.shadowed }} / {{ state.limits.max_shadowed }} 盏<template v-if="overShadows">（超限，不能再打开阴影）</template></span>
+              <span :class="{over: overLights}">{{ state.usage.lights }} / {{ state.limits.max_lights }} 盏<template v-if="overLights">（超限）</template></span>
+              <span :class="{over: overShadows}">阴影 {{ state.usage.shadowed }} / {{ state.limits.max_shadowed }}<template v-if="overShadows">（超限）</template></span>
             </div>
             <button class="btn btn-ghost btn-sm" type="button" @click="flags.limitsOpen=!flags.limitsOpen" :aria-expanded="flags.limitsOpen">上限</button>
             <div class="env-light-bulk" v-if="state.lights.length">
@@ -35,17 +30,13 @@
         <div v-if="flags.limitsOpen" class="env-light-limits">
           <label>总灯数 <input class="field" type="number" min="0" :max="state.options.max_lights[1]" step="1" v-model.number="limitDraft.max_lights"></label>
           <label>阴影灯 <input class="field" type="number" min="0" :max="state.options.max_shadowed[1]" step="1" v-model.number="limitDraft.max_shadowed"></label>
-          <span class="env-tip" tabindex="0" data-env-tip="每个关卡的上限。总灯数 0–128，阴影灯 0–16。调低后已有的灯照常亮，只是不能再新增。">?</span>
           <button class="btn btn-sm" type="button" :disabled="busy||!limitsChanged" @click="saveLimits">保存上限</button>
         </div>
 
         <div class="env-card-body env-card-body-tight">
           <div v-if="state.loading" class="env-empty">正在读取摆放的灯…</div>
           <div v-else-if="state.loadError" class="env-empty"><p>{{ state.loadError }}</p><button class="btn btn-sm" type="button" @click="load">重新读取</button></div>
-          <div v-else-if="!state.lights.length" class="env-light-none">
-            <div>还没有摆放的灯</div>
-            <p>在 UE 中按 F10 打开模型库「灯光」页签即可拖入摆放，摆好后会自动出现在这里。</p>
-          </div>
+          <div v-else-if="!state.lights.length" class="env-light-none">暂无摆放的灯，在 UE 按 F10 添加</div>
           <div v-else class="env-light-groups">
             <div v-for="group in groups" :key="group.key" class="env-light-group">
               <div class="env-light-group-head">
@@ -54,18 +45,14 @@
                   <span>{{ group.label }}</span>
                   <span class="env-light-count">（{{ group.lights.length }}）</span>
                 </button>
-                <div class="env-group-toggle">
-                  <span class="env-group-state">{{ groupStateLabel(group) }}</span>
-                  <button type="button" role="switch" class="env-switch"
-                    :class="{on: groupHasEnabled(group)}"
-                    :aria-checked="groupHasEnabled(group)"
-                    :aria-label="group.label + (groupHasEnabled(group) ? '：点击全部关闭' : '：点击全部打开')"
-                    :data-env-tip="groupHasEnabled(group) ? '点击关闭本组全部灯光' : '点击打开本组全部灯光'"
-                    :disabled="busy"
-                    @click="toggleGroup(group)">
-                    <span class="env-switch-thumb"></span>
-                  </button>
-                </div>
+                <button type="button" role="switch" class="env-switch"
+                  :class="{on: groupHasEnabled(group)}"
+                  :aria-checked="groupHasEnabled(group)"
+                  :aria-label="group.label + (groupHasEnabled(group) ? '：点击全部关闭' : '：点击全部打开')"
+                  :disabled="busy"
+                  @click="toggleGroup(group)">
+                  <span class="env-switch-thumb"></span>
+                </button>
               </div>
               <div v-if="!folded[group.key]" class="env-light-table-wrap">
                 <table class="env-light-table">
@@ -76,8 +63,8 @@
                       <th>开关</th>
                       <th>亮度</th>
                       <th>颜色</th>
-                      <th>所属房间</th>
-                      <th class="env-light-ops-cell">操作</th>
+                      <th>房间</th>
+                      <th class="env-light-ops-cell"></th>
                     </tr>
                   </thead>
                   <tbody>
@@ -93,7 +80,7 @@
                         <button type="button" role="switch" class="env-switch env-switch-sm"
                           :class="{on: item.light.enabled}"
                           :aria-checked="item.light.enabled"
-                          :aria-label="item.display_name + (item.light.enabled ? '：已开，点击关闭' : '：已关，点击打开')"
+                          :aria-label="item.display_name + (item.light.enabled ? '：关闭' : '：打开')"
                           :disabled="busy"
                           @click="send(item, {light:{enabled:!item.light.enabled}})">
                           <span class="env-switch-thumb"></span>
@@ -103,7 +90,7 @@
                         <span class="env-light-intensity">
                           <input class="field" type="number" min="0" :max="state.options.intensity_lm[1]" step="100"
                             :value="item.light.intensity_lm" aria-label="亮度（流明）" @change="setIntensity(item, $event)">
-                          <span class="env-muted" data-env-tip="单位流明。普通办公室吸顶灯约 800，十几米高的厂房要几万。">lm</span>
+                          <span class="env-muted" data-env-tip="流明（lm）">lm</span>
                         </span>
                       </td>
                       <td class="env-light-color-cell">
@@ -118,7 +105,8 @@
                         </select>
                       </td>
                       <td class="env-light-ops-cell">
-                        <button type="button" class="btn btn-ghost btn-sm env-light-del" :disabled="busy" @click="askDelete(item)">删除</button>
+                        <button type="button" class="env-light-del-icon" aria-label="删除" data-env-tip="移入回收站"
+                          :disabled="busy" @click="askDelete(item)">×</button>
                       </td>
                     </tr>
                   </tbody>
@@ -130,8 +118,8 @@
 
         <div v-if="deleteTarget" class="modal-mask" @click.self="closeDeleteModal">
           <div class="modal" role="dialog" aria-modal="true" aria-labelledby="env-del-light-title">
-            <h3 id="env-del-light-title">删除灯光？</h3>
-            <p>将「{{ deleteTarget.display_name }}」移入回收站，UE 场景中约 1 秒后同步消失；如需找回，可前往「回收站」恢复。</p>
+            <h3 id="env-del-light-title">删除灯光</h3>
+            <p>确认将「{{ deleteTarget.display_name }}」移入回收站？</p>
             <div class="modal-foot">
               <button type="button" class="btn" :disabled="busy" @click="closeDeleteModal">取消</button>
               <button type="button" class="btn btn-danger" :disabled="busy" @click="confirmDelete">{{ busy ? '正在删除…' : '移入回收站' }}</button>
@@ -169,14 +157,7 @@
           || a.label.localeCompare(b.label, "zh"));
       });
 
-      const groupEnabledCount = group => group.lights.filter(item => item.light.enabled).length;
-      const groupHasEnabled = group => groupEnabledCount(group) > 0;
-      function groupStateLabel(group) {
-        const on = groupEnabledCount(group);
-        if (!on) return "已关";
-        if (on === group.lights.length) return "已开";
-        return `已开 ${on}/${group.lights.length}`;
-      }
+      const groupHasEnabled = group => group.lights.some(item => item.light.enabled);
       function toggleGroup(group) {
         switchAll(group.lights, !groupHasEnabled(group));
       }
@@ -237,7 +218,7 @@
           });
           apply(res.data);
           deleteTarget.value = null;
-          emit("toast", `「${target.display_name}」已移入回收站，UE 约 1 秒后同步消失`, "ok");
+          emit("toast", `「${target.display_name}」已移入回收站`, "ok");
         } catch (error) {
           const data = error.response?.data || {};
           emit("toast", data.message || "删除失败，请重试", "err");
@@ -285,7 +266,7 @@
 
       return {
         state, flags, limitDraft, folded, groups, busy, overLights, overShadows, limitsChanged, deleteTarget,
-        typeLabel, groupHasEnabled, groupStateLabel, toggleGroup,
+        typeLabel, groupHasEnabled, toggleGroup,
         load, send, switchAll, askDelete, closeDeleteModal, confirmDelete, setIntensity, rename, saveLimits,
       };
     },

@@ -380,9 +380,14 @@ void UOntoTwinEnvironmentComponent::CaptureLevelSnapshot()
 
     // Exposure / white balance of the level: the highest-priority enabled global volume.
     BaselineExposureBias = CVarFloat(TEXT("r.DefaultFeature.AutoExposure.Bias"), 1.0f);
+    bHasBaselineAutoExposureMinBrightness = false;
+    BaselineAutoExposureMinBrightness = 0.0f;
     BaselineWhiteTemp = 6500.0f;
+    BaselineTemperatureType = ETemperatureMethod::TEMP_WhiteBalance;
     float BestExposurePriority = -MAX_flt;
+    float BestMinBrightnessPriority = -MAX_flt;
     float BestWhitePriority = -MAX_flt;
+    float BestTempTypePriority = -MAX_flt;
     for (TActorIterator<APostProcessVolume> It(World); It; ++It)
     {
         const APostProcessVolume* Volume = *It;
@@ -392,21 +397,33 @@ void UOntoTwinEnvironmentComponent::CaptureLevelSnapshot()
             BestExposurePriority = Volume->Priority;
             BaselineExposureBias = Volume->Settings.AutoExposureBias;
         }
+        if (Volume->Settings.bOverride_AutoExposureMinBrightness && Volume->Priority > BestMinBrightnessPriority)
+        {
+            BestMinBrightnessPriority = Volume->Priority;
+            BaselineAutoExposureMinBrightness = Volume->Settings.AutoExposureMinBrightness;
+            bHasBaselineAutoExposureMinBrightness = true;
+        }
         if (Volume->Settings.bOverride_WhiteTemp && Volume->Priority > BestWhitePriority)
         {
             BestWhitePriority = Volume->Priority;
             BaselineWhiteTemp = Volume->Settings.WhiteTemp;
+        }
+        if (Volume->Settings.bOverride_TemperatureType && Volume->Priority > BestTempTypePriority)
+        {
+            BestTempTypePriority = Volume->Priority;
+            BaselineTemperatureType = Volume->Settings.TemperatureType;
         }
     }
 
     CaptureSkySphere();
     bSnapshotCaptured = true;
     UE_LOG(LogTemp, Log,
-        TEXT("[OT-Environment] snapshot sun=%s intensity=%.2f mobility=%d sky_light=%d fog=%d atmosphere=%d sky_sphere_params=%d baked=%d exposure_bias=%.2f white_temp=%.0f"),
+        TEXT("[OT-Environment] snapshot sun=%s intensity=%.2f mobility=%d sky_light=%d fog=%d atmosphere=%d sky_sphere_params=%d baked=%d exposure_bias=%.2f white_temp=%.0f temp_type=%d"),
         Sun.Light.IsValid() ? *Sun.Light->GetOwner()->GetName() : TEXT("none"), Sun.Intensity,
         Sun.Light.IsValid() ? static_cast<int32>(Sun.Light->Mobility.GetValue()) : -1,
         SkyLight.Light.IsValid() ? 1 : 0, Fog.Fog.IsValid() ? 1 : 0, Atmosphere.IsValid() ? 1 : 0,
-        SkySphereParams.Num(), bBakedLighting ? 1 : 0, BaselineExposureBias, BaselineWhiteTemp);
+        SkySphereParams.Num(), bBakedLighting ? 1 : 0, BaselineExposureBias, BaselineWhiteTemp,
+        static_cast<int32>(BaselineTemperatureType.GetValue()));
 }
 
 void UOntoTwinEnvironmentComponent::CaptureSkySphere()
@@ -937,16 +954,29 @@ void UOntoTwinEnvironmentComponent::Recompose(const TCHAR* Reason)
                 + Params.ExposureLimitOffsetEV;
             const bool bExtendedRange =
                 CVarFloat(TEXT("r.DefaultFeature.AutoExposure.ExtendDefaultLuminanceRange"), 1.0f) > 0.5f;
+            float MinBrightness = bExtendedRange ? EV100 : FMath::Pow(2.0f, EV100) * 0.125f;
+            if (bHasBaselineAutoExposureMinBrightness)
+            {
+                // Never relax an already stricter exposure floor set by the level.
+                MinBrightness = FMath::Max(MinBrightness, BaselineAutoExposureMinBrightness);
+            }
             Settings.bOverride_AutoExposureMinBrightness = true;
-            Settings.AutoExposureMinBrightness = bExtendedRange ? EV100 : FMath::Pow(2.0f, EV100) * 0.125f;
+            Settings.AutoExposureMinBrightness = MinBrightness;
             bPostProcess = true;
         }
         const float WhiteShift = Params.WhiteTempShiftKelvin
             + User.ColorShift * Presets->ColorShiftKelvinPerUnit;
         if (FMath::Abs(WhiteShift) > 0.5f)
         {
+            // Always override TemperatureType alongside WhiteTemp so a level volume
+            // using TEMP_ColorTemperature (the inverse of TEMP_WhiteBalance) cannot
+            // flip warm/cool shifts backwards.
+            Settings.bOverride_TemperatureType = true;
+            Settings.TemperatureType = BaselineTemperatureType;
+            const float SignedShift = BaselineTemperatureType == ETemperatureMethod::TEMP_ColorTemperature
+                ? -WhiteShift : WhiteShift;
             Settings.bOverride_WhiteTemp = true;
-            Settings.WhiteTemp = FMath::Clamp(BaselineWhiteTemp + WhiteShift, 1500.0f, 15000.0f);
+            Settings.WhiteTemp = FMath::Clamp(BaselineWhiteTemp + SignedShift, 1500.0f, 15000.0f);
             bPostProcess = true;
         }
         PostProcess->Settings = Settings;

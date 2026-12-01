@@ -2,12 +2,10 @@
 .env-workspace{flex:1;min-height:0;overflow:auto;background:var(--bg-2)}
 .env-shell{min-height:100%;display:flex;flex-direction:column}
 
-/* 顶部通栏工具条：对齐 floor_pulse / web_interaction，仅管理上方“全局环境（全局灯光 + 天气）”的保存。 */
+/* 顶部通栏工具条：对齐 floor_pulse / web_interaction，管理上方“全局灯光 + 天气”的保存。 */
 .env-toolbar{position:sticky;top:0;z-index:15;min-height:52px;padding:10px 24px;background:var(--bg);border-bottom:1px solid var(--line);display:flex;align-items:center;justify-content:space-between;gap:var(--s4);flex-wrap:wrap}
 .env-toolbar-left,.env-toolbar-right{display:flex;align-items:center;gap:var(--s3);flex-wrap:wrap}
-.env-toolbar-sep{width:1px;height:14px;background:var(--line)}
-.env-scope-label{font-size:var(--t-sm);color:var(--ink-2);display:inline-flex;align-items:center;gap:6px}
-.env-save-state,.env-revision,.env-muted{font-size:var(--t-xs);color:var(--ink-3)}
+.env-save-state,.env-muted{font-size:var(--t-xs);color:var(--ink-3)}
 .env-save-state.dirty{color:var(--warn);font-weight:500}
 
 /* 宽版内容区：与实例绑定台、回收站、外部数据监控台对齐。 */
@@ -75,8 +73,6 @@
 .env-segment button:disabled{cursor:not-allowed;color:var(--ink-3);opacity:.55}
 
 /* 滑动开关控件（房间分组总控 + 单盏灯开关复用同一套视觉语言） */
-.env-group-toggle{display:inline-flex;align-items:center;gap:8px}
-.env-group-state{font-size:var(--t-xs);color:var(--ink-3);font-variant-numeric:tabular-nums}
 .env-switch{position:relative;display:inline-flex;align-items:center;width:36px;height:20px;padding:2px;border:0;border-radius:999px;background:var(--line-2);cursor:pointer;transition:background .16s ease;flex:none}
 .env-switch:hover:not(:disabled){background:#c2c2c2}
 .env-switch.on{background:var(--ink)}
@@ -144,10 +140,12 @@
 .env-light-intensity{display:inline-flex;align-items:center;gap:6px}
 .env-light-intensity .field{width:88px;font-variant-numeric:tabular-nums}
 .env-light-color-cell{width:12%}
-.env-light-zone-cell{width:22%;min-width:150px}
-.env-light-ops-cell{width:7%;text-align:right}
-.env-light-del{color:var(--ink-3);padding:4px 8px}
-.env-light-del:hover:not(:disabled){background:var(--danger-bg);color:var(--danger)}
+.env-light-zone-cell{width:24%;min-width:150px}
+.env-light-ops-cell{width:40px;text-align:right}
+.env-light-del-icon{display:inline-flex;align-items:center;justify-content:center;width:26px;height:26px;padding:0;border:0;border-radius:var(--r-sm);background:transparent;color:var(--ink-3);font-size:16px;line-height:1;cursor:pointer;transition:background .15s,color .15s}
+.env-light-del-icon:hover:not(:disabled){background:var(--danger-bg);color:var(--danger)}
+.env-light-del-icon:focus-visible{outline:none;box-shadow:0 0 0 2px rgba(26,26,26,.16)}
+.env-light-del-icon:disabled{opacity:.4;cursor:not-allowed}
 .env-light-table select.field{min-width:84px}
 
 @media(max-width:980px){

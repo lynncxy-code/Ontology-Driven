@@ -77,14 +77,9 @@
                 </ul>
               </div>
             </div>
-            <span v-if="ueReady" class="env-toolbar-sep" aria-hidden="true"></span>
-            <span class="env-scope-label">全局环境（灯光与天气）
-              <span class="env-tip" tabindex="0" data-env-tip="保存后 UE 约 1 秒内生效。UE 的 Tab 面板里也能临时切换灯光或天气，但不会改写后台设定。下方“摆放的灯”每次调整即时保存。">?</span>
-            </span>
           </div>
           <div class="env-toolbar-right">
-            <span class="env-save-state" :class="{dirty}">{{ dirty ? dirtyText : '已保存' }}</span>
-            <span class="env-revision">版本 {{ state.revision }}</span>
+            <span v-if="dirty" class="env-save-state dirty">{{ dirtyText }}</span>
             <button class="btn btn-sm" :disabled="state.saving||isDefault" @click="resetDraft">恢复关卡原样</button>
             <button class="btn btn-primary btn-sm" :disabled="state.saving||!dirty" @click="save">{{ state.saving ? '正在应用…' : '保存并应用' }}</button>
           </div>
@@ -99,12 +94,7 @@
           <div class="env-global-grid">
             <section class="env-card">
               <div class="env-card-head">
-                <div class="env-card-title-wrap">
-                  <h2 class="env-card-title">全局灯光
-                    <span class="env-tip" tabindex="0" data-env-tip="选择场景的整体光影基调，再按需微调亮度、色温与阴影。点顶部“保存并应用”后生效。">?</span>
-                  </h2>
-                </div>
-                <span class="env-muted">当前生效：{{ presetLabel(state.saved.preset) }}</span>
+                <h2 class="env-card-title">全局灯光</h2>
               </div>
               <div class="env-card-body">
                 <div v-if="state.runtime.baked_lighting" class="env-warn">灯光含烘焙，部分效果不生效
@@ -127,9 +117,7 @@
 
                 <div class="env-tune">
                   <div class="env-tune-head">
-                    <h3 class="env-tune-title">{{ presetLabel(draft.preset) }} · 参数微调
-                      <span class="env-tip" tabindex="0" data-env-tip="每个方案各记一套参数。0 为方案本来的样子。">?</span>
-                    </h3>
+                    <h3 class="env-tune-title">{{ presetLabel(draft.preset) }}</h3>
                     <button class="btn btn-ghost btn-sm" type="button" :disabled="state.saving||!presetTuned(draft.preset)" @click="resetCurrent">归零</button>
                   </div>
                   <div class="env-param-grid">
@@ -154,7 +142,6 @@
                   </div>
                   <div class="env-check-row">
                     <label class="env-check"><input type="checkbox" v-model="current.shadows">主太阳阴影</label>
-                    <span class="env-tip" tabindex="0" data-env-tip="关卡里主太阳是否投射阴影。关掉可减轻杂乱阴影；打开时保持关卡和方案本来的阴影。">?</span>
                   </div>
                 </div>
               </div>
@@ -162,17 +149,12 @@
 
             <section class="env-card" :class="{'env-card-off': weatherGray}">
               <div class="env-card-head">
-                <div class="env-card-title-wrap">
-                  <h2 class="env-card-title">天气
-                    <span class="env-tip" tabindex="0" data-env-tip="雨雪跟着镜头下，室内不下；阴、雨、雪会压暗阳光。UE 的 Tab 面板里也能临时切换天气，但不会改写后台设定。">?</span>
-                  </h2>
-                </div>
+                <h2 class="env-card-title">天气</h2>
                 <span v-if="weatherPartial" class="env-muted">{{ weatherPartial }}</span>
                 <span v-else-if="weatherGray" class="env-chip-subtle">未安装插件</span>
-                <span v-else class="env-muted">当前生效：{{ weatherLabel(state.savedWeather) }}</span>
               </div>
               <div class="env-card-body">
-                <p v-if="weatherGray" class="env-reason">本工程未安装天气插件，灯光与摆放的灯仍可正常使用。</p>
+                <p v-if="weatherGray" class="env-reason">未安装天气插件。</p>
                 <div class="env-option-tray env-weather" role="radiogroup" aria-label="天气">
                   <button v-for="item in weatherTypes" :key="item.id" type="button" role="radio"
                     class="env-preset" :class="{active:weather.type===item.id}" :aria-checked="weather.type===item.id"
@@ -187,8 +169,7 @@
                 </div>
                 <div class="env-strength-block">
                   <div class="env-strength-head">
-                    <span class="env-strength-label">天气强度</span>
-                    <span v-if="showClearStrengthHint" class="env-muted">晴天无需调节强度</span>
+                    <span class="env-strength-label">强度</span>
                   </div>
                   <div class="env-segment" role="radiogroup" aria-label="天气强度">
                     <button v-for="item in weatherIntensities" :key="item.id" type="button" role="radio"
@@ -278,7 +259,6 @@
       const weatherHint = id => WEATHER_HINTS[id] || "";
       // 晴没有强度：强度按钮不可选，也不显示选中。
       const strengthEnabled = computed(() => !weatherGray.value && weather.type !== "clear");
-      const showClearStrengthHint = computed(() => !weatherGray.value && weather.type === "clear");
       const intensityActive = id => weather.type !== "clear" && weather.intensity === id;
       // 在线的 UE 都回报“没装天气插件”时才置灰；没有 UE 在线时无法确认，照常可选。
       const weatherGray = computed(() => state.runtime.weather?.state === "none");
@@ -400,7 +380,7 @@
             environment: { lighting: clone(draft), weather: clone(weather) },
           });
           applyResponse(res.data);
-          emit("toast", "环境设定已保存，UE 约 1 秒内生效", "ok");
+          emit("toast", "已保存并应用", "ok");
           pollStatus();
         } catch (error) {
           const data = error.response?.data || {};
@@ -429,7 +409,7 @@
       onBeforeUnmount(() => { document.removeEventListener?.("click", closeUe); if (timer) clearInterval(timer); });
 
       return { emit, applyResponse, state, draft, weather, weatherTypes, weatherIntensities, weatherHint, weatherGray, weatherPartial, weatherLabel,
-        strengthEnabled, showClearStrengthHint, intensityActive,
+        strengthEnabled, intensityActive,
         current, dirty, ueOpen, ueReady, tip, tipEl, showTip, hideTip, ueChipText, ueDot, dirtyText, isDefault, colorLabel, summaryText, presetHint, presetLabel,
         presetUnsaved, presetTuned, targetLabel, signed, clientLine, clientDot, load, save, resetDraft, resetCurrent };
     },

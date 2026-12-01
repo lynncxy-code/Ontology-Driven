@@ -48,6 +48,16 @@
     .mi-reason:empty{display:none}
     .menu-sep{height:1px;background:#e8e8e8;margin:4px 0}
     .modal.modal-sm{width:min(480px,100%)}
+    .icon-btn{display:inline-grid;place-items:center;flex:none;line-height:1}
+    .icon-btn:hover{background:#e7eaed;color:#202428}
+    .icon-btn:focus{outline:none}
+    .icon-btn:focus-visible{box-shadow:0 0 0 2px rgba(32,36,40,.22)}
+    dialog.modal{width:min(520px,calc(100vw - 32px));max-width:none;border:0;margin:auto;color:#202124}
+    dialog.modal:focus{outline:none}
+    dialog.modal::backdrop{background:rgba(20,24,28,.34)}
+    .scene-binding-modal .bind-target{margin:0 0 18px;padding:10px 12px;border:1px solid #e2e6e9;border-radius:8px;background:#fafbfc;font-size:13px;font-weight:500;color:#252a2f}
+    .scene-binding-modal .field{margin:0 0 14px}
+    .scene-binding-modal .load-status{margin:0;line-height:1.6}
     .btn.danger{background:#fef3f2;border-color:#fda29b;color:#b42318}
     .btn.danger:hover{border-color:#b42318}
     .btn:disabled{opacity:.5;cursor:not-allowed}
@@ -74,7 +84,7 @@
     <aside class="brand">
       <div class="brand-head"><img src="/assets/ontotwin-logo.svg" alt="OntoTwin"><div><strong>OntoTwin Nexus</strong><span>本体驱动工业数字孪生平台</span></div></div>
       <div class="group">设置</div>
-      <button class="nav" data-nav="switch">切换组织／工厂</button>
+      <button class="nav" data-nav="switch">切换组织／区域</button>
       <button class="nav" data-nav="personal">个人设置</button>
       <button class="nav" data-nav="settings">组织管理</button>
       <div class="brand-global">
@@ -84,8 +94,8 @@
     </aside>
     <main>
       <div class="workspace-body">
-      <div class="flow-progress" aria-label="进入工作环境步骤"><div class="flow-step done"><span class="flow-dot">1</span><span class="flow-label">选择组织</span></div><div class="flow-connector done"></div><div class="flow-step done"><span class="flow-dot">2</span><span class="flow-label">选择工厂</span></div><div class="flow-connector done"></div><div class="flow-step active"><span class="flow-dot">3</span><span class="flow-label">选择数据集</span></div></div>
-      <span class="back" id="backFactory">← 返回工厂</span>
+      <div class="flow-progress" aria-label="进入工作环境步骤"><div class="flow-step done"><span class="flow-dot">1</span><span class="flow-label">选择组织</span></div><div class="flow-connector done"></div><div class="flow-step done"><span class="flow-dot">2</span><span class="flow-label">选择区域</span></div><div class="flow-connector done"></div><div class="flow-step active"><span class="flow-dot">3</span><span class="flow-label">选择数据集</span></div></div>
+      <span class="back" id="backFactory">← 返回区域</span>
       <div class="page-head">
         <div class="page-head-text">
           <h1 class="title">我的数据集</h1>
@@ -94,7 +104,7 @@
       </div>
       <section class="factory-panel">
         <div class="factory-head">
-          <div class="factory-info"><strong id="context">正在加载当前组织…</strong><span>当前组织与工厂</span></div>
+          <div class="factory-info"><strong id="context">正在加载当前组织…</strong><span>当前组织与区域</span></div>
           <div class="create-menu-wrap">
             <button class="btn primary create-trigger" type="button" id="createMenuBtn" aria-haspopup="menu" aria-expanded="false" aria-controls="createMenu"><span>新建数据集</span><svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>
             <div class="menu" id="createMenu" role="menu" aria-labelledby="createMenuBtn" hidden>
@@ -133,7 +143,7 @@
   </div>
   <div id="packageModal" class="modal-backdrop" hidden>
     <section class="modal" role="dialog" aria-modal="true" aria-labelledby="packageTitle">
-      <div class="modal-head"><div><h2 id="packageTitle">导入数据集包</h2><p>默认导入为当前工厂下的新项目，不覆盖已有项目，也不自动进入。</p></div><button class="icon-btn" id="closePackage" aria-label="关闭">×</button></div>
+      <div class="modal-head"><div><h2 id="packageTitle">导入数据集包</h2><p>默认导入为当前区域下的新项目，不覆盖已有项目，也不自动进入。</p></div><button class="icon-btn" id="closePackage" aria-label="关闭">×</button></div>
       <div class="dropzone" id="packageDropzone">点击选择 .otdataset 文件</div><input id="packageFile" type="file" accept=".otdataset" hidden>
       <div class="field"><label for="packageName">导入后的数据集名称</label><input id="packageName" maxlength="128" disabled></div>
       <div id="packageReport" class="load-files"></div><div id="packageStatus" class="load-status"></div>
@@ -166,8 +176,8 @@
       const setStatus=(id,text,type='')=>{const el=$(id);el.textContent=text;el.className='load-status'+(type?' '+type:'')};
       const showModal=id=>{$('#'+id).hidden=false};
       const hideModal=id=>{$('#'+id).hidden=true};
-      async function load(){try{const tabOrg=sessionStorage.getItem('ontotwin_organization_id')||'';const tabFactory=sessionStorage.getItem('ontotwin_factory_id')||'';if(!tabOrg||!tabFactory){location.href='/account?mode=switch';return}const me=await api('/auth/me');if(!me.user){location.href='/account';return}const orgs=(await api('/organizations')).items||[];const org=orgs.find(x=>x.organization_id===tabOrg);const fs=(await api('/organizations/'+encodeURIComponent(tabOrg)+'/factories')).items||[];const factory=fs.find(x=>x.factory_id===tabFactory);if(!org||!factory){location.href='/account?mode=switch';return}context={org,factory};$('#context').textContent=(org.name||'当前组织')+' / '+(factory.name||'当前工厂');await loadProjects()}catch(e){if(e.message.includes('登录'))location.href='/account';else $('#error').textContent=e.message}}
-      async function loadProjects(){const d=await api('/projects');const box=$('#projects');const rows=d.items||[];const cur=sessionStorage.getItem('ontotwin_project_id')||'';box.innerHTML=rows.length?rows.map(p=>{const bind=p.ue_project_name?`<span class="bind">已绑定 ${esc(p.ue_project_name)}${p.scene_name?' / '+esc(p.scene_name):''}</span>`:'<span class="bind muted">未绑定 UE</span>';const live=p.ue_online?'<span class="ue-live">关卡在线</span>':'';const active=p.project_id===cur;return `<article class="card"${active?' style="border-color:#1a1a1a"':''}><div><h2>${esc(p.name)}${active?' <span style="font-size:11px;font-weight:600;color:#fff;background:#1a1a1a;padding:2px 8px;border-radius:10px;margin-left:6px">当前项目</span>':''}</h2><div class="meta"><span>${Number(p.type_count||0)} 个类型</span><span>${Number(p.instance_count||0)} 个实例</span>${bind}</div></div><div class="card-side">${live}<div class="card-actions"><button class="btn" data-bind-project="${esc(p.project_id)}" data-bind-name="${esc(p.name)}">关卡绑定</button><button class="btn" data-export="${esc(p.project_id)}">导出</button><button class="btn primary" data-project="${esc(p.project_id)}">进入项目</button><button class="btn more-btn" type="button" data-more="${esc(p.project_id)}" data-more-name="${esc(p.name)}" aria-haspopup="menu" aria-expanded="false" aria-controls="moreMenu" aria-label="更多操作：${esc(p.name)}"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></svg></button></div></div></article>`}).join(''):'<div class="empty"><p class="empty-text">当前工厂还没有数据集。</p></div>'}
+      async function load(){try{const tabOrg=sessionStorage.getItem('ontotwin_organization_id')||'';const tabFactory=sessionStorage.getItem('ontotwin_factory_id')||'';if(!tabOrg||!tabFactory){location.href='/account?mode=switch';return}const me=await api('/auth/me');if(!me.user){location.href='/account';return}const orgs=(await api('/organizations')).items||[];const org=orgs.find(x=>x.organization_id===tabOrg);const fs=(await api('/organizations/'+encodeURIComponent(tabOrg)+'/factories')).items||[];const factory=fs.find(x=>x.factory_id===tabFactory);if(!org||!factory){location.href='/account?mode=switch';return}context={org,factory};$('#context').textContent=(org.name||'当前组织')+' / '+(factory.name||'当前区域');await loadProjects()}catch(e){if(e.message.includes('登录'))location.href='/account';else $('#error').textContent=e.message}}
+      async function loadProjects(){const d=await api('/projects');const box=$('#projects');const rows=d.items||[];const cur=sessionStorage.getItem('ontotwin_project_id')||'';box.innerHTML=rows.length?rows.map(p=>{const bind=p.ue_project_name?`<span class="bind">已绑定 ${esc(p.ue_project_name)}${p.scene_name?' / '+esc(p.scene_name):''}</span>`:'<span class="bind muted">未绑定 UE</span>';const live=p.ue_online?'<span class="ue-live">关卡在线</span>':'';const active=p.project_id===cur;return `<article class="card"${active?' style="border-color:#1a1a1a"':''}><div><h2>${esc(p.name)}${active?' <span style="font-size:11px;font-weight:600;color:#fff;background:#1a1a1a;padding:2px 8px;border-radius:10px;margin-left:6px">当前项目</span>':''}</h2><div class="meta"><span>${Number(p.type_count||0)} 个类型</span><span>${Number(p.instance_count||0)} 个实例</span>${bind}</div></div><div class="card-side">${live}<div class="card-actions"><button class="btn" data-bind-project="${esc(p.project_id)}" data-bind-name="${esc(p.name)}">关卡绑定</button><button class="btn" data-export="${esc(p.project_id)}">导出</button><button class="btn primary" data-project="${esc(p.project_id)}">进入项目</button><button class="btn more-btn" type="button" data-more="${esc(p.project_id)}" data-more-name="${esc(p.name)}" aria-haspopup="menu" aria-expanded="false" aria-controls="moreMenu" aria-label="更多操作：${esc(p.name)}"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></svg></button></div></div></article>`}).join(''):'<div class="empty"><p class="empty-text">当前区域还没有数据集。</p></div>'}
       async function enter(id){try{sessionStorage.setItem('ontotwin_organization_id',context.org.organization_id);sessionStorage.setItem('ontotwin_factory_id',context.factory.factory_id);sessionStorage.setItem('ontotwin_project_id',id);await api('/context',{method:'POST',body:JSON.stringify({organization_id:context.org.organization_id,factory_id:context.factory.factory_id,project_id:id})});location.href='/nexus?nexus=true'}catch(e){$('#error').textContent=e.message}}
       async function createEmpty(){const name=$('#createName').value.trim();if(!name){setStatus('#createStatus','请输入数据集名称','error');return}const button=$('#confirmCreate');button.disabled=true;setStatus('#createStatus','正在创建…');try{const d=await api('/projects',{method:'POST',body:JSON.stringify({name,organization_id:context.org.organization_id,factory_id:context.factory.factory_id})});hideModal('createModal');await enter(d.project_id)}catch(e){setStatus('#createStatus',e.message,'error')}finally{button.disabled=false}}
       function setSource(next){source=next;document.querySelectorAll('.source-tab').forEach(b=>b.classList.toggle('active',b.dataset.source===next));$('#registryPanel').hidden=next!=='registry';$('#csvPanel').hidden=next!=='csv';$('#confirmLoad').disabled=true;previewGraph=null;setStatus('#loadStatus','')}

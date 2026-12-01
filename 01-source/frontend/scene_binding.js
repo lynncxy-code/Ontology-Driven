@@ -1,15 +1,15 @@
 /* Explicit scene binding. Page context changes never rebind a UE level. */
 (() => {
   const modal = document.createElement('dialog');
-  modal.className = 'modal';
+  modal.className = 'modal scene-binding-modal';
   modal.setAttribute('aria-labelledby', 'sceneBindingTitle');
-  modal.innerHTML = `<h2 id="sceneBindingTitle">关卡绑定</h2>
-    <p id="sceneBindingTarget"></p>
-    <p>绑定后，该关卡固定使用此数据集。网页切换项目不会改变绑定。</p>
-    <div class="field"><label for="sceneBindingChoice">选择已启动的工程与关卡</label><select id="sceneBindingChoice"></select></div>
-    <p id="sceneBindingStatus" role="status"></p>
-    <div class="modal-actions"><button class="btn" id="sceneBindingCancel">取消</button><button class="btn primary" id="sceneBindingSave">确认绑定</button></div>`;
+  modal.innerHTML = `<div class="modal-head"><div><h2 id="sceneBindingTitle">关卡绑定</h2><p>绑定后，该关卡固定使用此数据集。网页切换项目不会改变绑定。</p></div><button class="icon-btn" type="button" id="sceneBindingClose" aria-label="关闭">×</button></div>
+    <p id="sceneBindingTarget" class="bind-target"></p>
+    <div class="field"><label for="sceneBindingChoice">选择已启动的工程与关卡</label><select id="sceneBindingChoice" autofocus></select></div>
+    <p id="sceneBindingStatus" class="load-status" role="status"></p>
+    <div class="modal-actions"><button class="btn" type="button" id="sceneBindingCancel">取消</button><button class="btn primary" type="button" id="sceneBindingSave">确认绑定</button></div>`;
   document.body.append(modal);
+  modal.addEventListener('click', e => { if (busy) return; if (e.target.closest('#sceneBindingClose')) { modal.close(); return; } if (e.target === modal) { const r = modal.getBoundingClientRect(); if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) modal.close(); } });
   const choice = modal.querySelector('select');
   const status = modal.querySelector('[role=status]');
   const save = modal.querySelector('#sceneBindingSave');

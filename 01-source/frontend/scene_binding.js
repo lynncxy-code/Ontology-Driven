@@ -46,7 +46,7 @@
     busy = true; save.disabled = true; choice.disabled = true;
     try {
       const ue = await api('/api/v4.8/ue/projects', {stable_key:item.ue_project_id, display_name:item.ue_project_name});
-      const scene = await api(`/api/v4.8/ue/projects/${encodeURIComponent(ue.ue_project_id)}/scenes`, {stable_key:item.scene_id, level_path:item.scene_id});
+      const scene = await api(`/api/v4.8/ue/projects/${encodeURIComponent(ue.ue_project_id)}/scenes`, {stable_key:item.scene_id, level_path:item.map_path || ''});
       await api('/api/v4.8/bindings', {project_id:projectId, ue_project_id:ue.ue_project_id, scene_id:scene.scene_id, ...(replaceId ? {replace_binding_id:replaceId} : {})});
       status.textContent = '绑定已保存。UE 将重新检查并加载此数据集。';
       save.textContent = '已绑定';

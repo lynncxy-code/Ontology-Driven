@@ -11,6 +11,8 @@ from .placed_lights_api import register_placed_light_web_routes
 
 LEVEL_STATUSES_PATH = "/api/v2/scene-presentation/level-statuses"
 LEVEL_SWITCH_PATH = "/api/v2/scene-presentation/level-switch"
+LEVELS_PATH = "/api/v2/scene-presentation/levels"
+MAP_PATH_HEADER = "X-OntoTwin-Map-Path"
 
 
 class NullLevelDirectory:
@@ -25,11 +27,20 @@ class NullLevelDirectory:
     def program_levels(self, ue_internal_id):
         return []
 
+    def ue_levels(self, ue_key):
+        return []
+
+    def fill_level_path(self, ue_key, scene_key, map_path):
+        return None
+
     def permissions(self, project_ids):
         return {pid: "none" for pid in project_ids}
 
     def transact_project(self, project_id, updater):
         raise ValueError(project_id)
+
+    def transact_projects(self, project_ids, updater):
+        raise ValueError(project_ids)
 
 
 def default_level_directory(project_store):
@@ -95,6 +106,17 @@ def register_scene_presentation_routes(app, project_store, list_runtime_statuses
         return level_execute(lambda: levels.level_statuses(
             request.headers.get("X-OntoTwin-UE-Project-Id"), data.get("scene_ids")))
 
+    @blueprint.post(LEVELS_PATH)
+    def level_list():
+        # OPT-16: the dropdown list UE shows. Read-only apart from filling in
+        # ue_scene.level_path from the real map path UE reports (D44); never
+        # records a UE observation.
+        data = request.get_json(silent=True) or {}
+        return level_execute(lambda: levels.program_levels_for_ue(
+            request.headers.get("X-OntoTwin-UE-Project-Id"),
+            request.headers.get("X-OntoTwin-UE-Scene-Id") or data.get("scene_id"),
+            request.headers.get(MAP_PATH_HEADER) or data.get("map_path")))
+
     @blueprint.get(LEVEL_SWITCH_PATH)
     def get_level_switch():
         return level_execute(lambda: levels.get_config(current_project_id()))
@@ -102,7 +124,7 @@ def register_scene_presentation_routes(app, project_store, list_runtime_statuses
     @blueprint.put(LEVEL_SWITCH_PATH)
     def save_level_switch():
         data = request.get_json(silent=True) or {}
-        return level_execute(lambda: levels.save_rows(current_project_id(), data.get("rows")))
+        return level_execute(lambda: levels.save_rows(current_project_id(), data.get("rows"), data.get("default")))
 
     app.register_blueprint(blueprint)
     app.extensions["ontotwin_level_switch"] = levels

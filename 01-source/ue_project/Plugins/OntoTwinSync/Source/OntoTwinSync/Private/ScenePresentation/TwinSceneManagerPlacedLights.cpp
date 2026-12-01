@@ -2,9 +2,12 @@
 #include "TwinSceneManager.h"
 #include "TwinInstance.h"
 #include "OntoTwinRuntimeEditorPanel.h"
+#include "RuntimeEditor/TwinRuntimeEditorCameraPawn.h"
 #include "ScenePresentation/OntoTwinPlacedLight.h"
 #include "SceneInteraction/OntoTwinRuntimeDockWidget.h"
 #include "SceneInteraction/TwinInteractionManagerComponent.h"
+#include "GameFramework/PlayerController.h"
+#include "Kismet/GameplayStatics.h"
 #include "HttpModule.h"
 #include "Interfaces/IHttpRequest.h"
 #include "Interfaces/IHttpResponse.h"
@@ -47,6 +50,95 @@ void ATwinSceneManager::CountPlacedLights(int32& OutTotal, int32& OutShadowed) c
         ++OutTotal;
         if (Instance->GetPlacedLight()->HasShadowSetting()) ++OutShadowed;
     }
+}
+
+void ATwinSceneManager::GetPlacedLightsList(TArray<FPlacedLightListItem>& OutItems) const
+{
+    OutItems.Reset();
+    TArray<FString> ZoneIds, ZonePaths;
+    GetLeafZones(ZoneIds, ZonePaths);
+    TMap<FString, FString> ZoneMap;
+    for (int32 Index = 0; Index < ZoneIds.Num() && Index < ZonePaths.Num(); ++Index)
+        ZoneMap.Add(ZoneIds[Index], ZonePaths[Index]);
+
+    for (const auto& Pair : InstanceRegistry)
+    {
+        const ATwinInstance* Instance = Pair.Value;
+        if (!IsValid(Instance) || !Instance->IsPlacedLight()) continue;
+        const UOntoTwinPlacedLightComponent* Light = Instance->GetPlacedLight();
+        FPlacedLightListItem Item;
+        Item.Id = Instance->GetInstanceId();
+        Item.DisplayName = Instance->GetTwinDisplayName();
+        if (Item.DisplayName.IsEmpty()) Item.DisplayName = Item.Id;
+        Item.LightType = Light ? Light->GetLightType() : TEXT("point");
+        const FString ZoneId = Light ? Light->GetZoneId() : FString();
+        if (!ZoneId.IsEmpty()) Item.ZonePath = ZoneMap.Contains(ZoneId) ? ZoneMap[ZoneId] : ZoneId;
+        Item.bCastShadows = Light && Light->HasShadowSetting();
+        Item.bEnabled = true;
+        if (Light && Light->GetConfirmed().IsValid())
+            Light->GetConfirmed()->TryGetBoolField(TEXT("enabled"), Item.bEnabled);
+        OutItems.Add(MoveTemp(Item));
+    }
+    OutItems.Sort([](const FPlacedLightListItem& A, const FPlacedLightListItem& B)
+    {
+        const bool bAUnassigned = A.ZonePath.IsEmpty();
+        const bool bBUnassigned = B.ZonePath.IsEmpty();
+        if (bAUnassigned != bBUnassigned) return !bAUnassigned;
+        if (A.ZonePath != B.ZonePath) return A.ZonePath < B.ZonePath;
+        if (A.DisplayName != B.DisplayName) return A.DisplayName < B.DisplayName;
+        return A.Id < B.Id;
+    });
+}
+
+bool ATwinSceneManager::FocusPlacedLight(const FString& InstanceId)
+{
+    ATwinInstance* Light = InstanceRegistry.FindRef(InstanceId);
+    if (!IsValid(Light) || !Light->IsPlacedLight()) return false;
+    CancelModelPlacement();
+    SelectRuntimeInstance(Light, false);
+
+    const FVector Target = Light->GetActorLocation();
+    const FVector LightForward = Light->GetActorForwardVector().GetSafeNormal();
+    FVector ViewOffset;
+    if (FMath::Abs(LightForward.Z) < 0.7f && !LightForward.IsNearlyZero())
+    {
+        // Wall light: stand on the room side along its outward normal.
+        ViewOffset = LightForward * 220.f + FVector(0.f, 0.f, 25.f);
+    }
+    else
+    {
+        // Ceiling or floor light: approach from the current camera's horizontal angle.
+        FVector HorizDir(-1.f, 0.f, 0.f);
+        if (RuntimeEditorCameraPawn && IsValid(RuntimeEditorCameraPawn))
+        {
+            const FVector Delta = (RuntimeEditorCameraPawn->GetActorLocation() - Target).GetSafeNormal2D();
+            if (!Delta.IsNearlyZero()) HorizDir = Delta;
+        }
+        const float VerticalOffset = LightForward.Z < 0.f ? -90.f : 110.f;
+        ViewOffset = HorizDir * 220.f + FVector(0.f, 0.f, VerticalOffset);
+    }
+    const FVector CameraLocation = Target + ViewOffset;
+    const FRotator CameraRotation = (Target - CameraLocation).Rotation();
+    if (RuntimeEditorCameraPawn && IsValid(RuntimeEditorCameraPawn))
+    {
+        RuntimeEditorCameraPawn->FocusToTransform(FTransform(CameraRotation, CameraLocation), 0.35f);
+        if (APlayerController* PC = UGameplayStatics::GetPlayerController(this, 0))
+            PC->SetControlRotation(CameraRotation);
+        return true;
+    }
+    FocusManagedInstance(Light);
+    return true;
+}
+
+bool ATwinSceneManager::DeletePlacedLightById(const FString& InstanceId)
+{
+    if (!CanPlaceRuntimeModel() || bRuntimeEditSaving) return false;
+    ATwinInstance* Light = InstanceRegistry.FindRef(InstanceId);
+    if (!IsValid(Light) || !Light->IsPlacedLight()) return false;
+    CancelModelPlacement();
+    SelectRuntimeInstance(Light, false);
+    DeleteSelectedObjects();
+    return true;
 }
 
 bool ATwinSceneManager::CanAddPlacedLight(FString& OutReason) const

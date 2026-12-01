@@ -29,6 +29,7 @@
 #include "ImageUtils.h"
 #include "UI/OntoTwinGlassTheme.h"
 #include "ScenePresentation/OntoTwinPlacedLight.h"
+#include "ScenePresentation/OntoTwinPlacedLightPanel.h"
 #include "Brushes/SlateRoundedBoxBrush.h"
 
 namespace
@@ -172,6 +173,7 @@ void UOntoTwinRuntimeEditorPanel::BuildModelLibrary(UCanvasPanel* Root)
     Row->AddChildToHorizontalBox(PlaceModelButton);
     PlaceModelButton->OnClicked.AddDynamic(this,&UOntoTwinRuntimeEditorPanel::PlaceSelectedModel);
     auto* Scroll = WidgetTree->ConstructWidget<UScrollBox>();
+    LibraryScroll = Scroll;
     auto* ScrollSlot = Stack->AddChildToVerticalBox(Scroll);
     ScrollSlot->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
     ScrollSlot->SetPadding(FMargin(0,8,0,0));
@@ -181,6 +183,12 @@ void UOntoTwinRuntimeEditorPanel::BuildModelLibrary(UCanvasPanel* Root)
     LibraryGrid->SetWrapSize(LibraryGridWidth);
     LibraryGrid->SetInnerSlotPadding(FVector2D(8,8));
     Scroll->AddChild(LibraryGrid);
+
+    LightRosterHost = WidgetTree->ConstructWidget<UNativeWidgetHost>();
+    LightRosterHost->SetContent(MakePlacedLightRoster([WeakPanel] { return WeakPanel.IsValid() ? WeakPanel->SceneManager : nullptr; }));
+    auto* RosterSlot = Stack->AddChildToVerticalBox(LightRosterHost);
+    RosterSlot->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
+    LightRosterHost->SetVisibility(ESlateVisibility::Collapsed);
     UpdateLibraryVisibility();
 }
 void UOntoTwinRuntimeEditorPanel::UpdateLibraryVisibility()
@@ -227,9 +235,17 @@ void UOntoTwinRuntimeEditorPanel::PopulateModelLibrary(EModelSource Source)
     LibraryTextures.Reset();
     LocalActions->SetVisibility(Source == EModelSource::Local ? ESlateVisibility::Visible : ESlateVisibility::Collapsed);
     const bool bArtStudio = Source == EModelSource::ArtStudio;
+    const bool bLights = Source == EModelSource::Lights;
     ArtStudioPanel->SetVisibility(bArtStudio ? ESlateVisibility::Visible : ESlateVisibility::Collapsed);
-    LibrarySearch->SetVisibility(bArtStudio || Source == EModelSource::Lights ? ESlateVisibility::Collapsed : ESlateVisibility::Visible);
+    LibrarySearch->SetVisibility(bArtStudio || bLights ? ESlateVisibility::Collapsed : ESlateVisibility::Visible);
     LibraryGrid->SetVisibility(bArtStudio ? ESlateVisibility::Collapsed : ESlateVisibility::Visible);
+    if (LibraryScroll)
+    {
+        if (auto* ScrollSlot = Cast<UVerticalBoxSlot>(LibraryScroll->Slot))
+            ScrollSlot->SetSize(FSlateChildSize(bLights ? ESlateSizeRule::Automatic : ESlateSizeRule::Fill));
+    }
+    if (LightRosterHost)
+        LightRosterHost->SetVisibility(bLights ? ESlateVisibility::Visible : ESlateVisibility::Collapsed);
     if (Source == EModelSource::Lights)
         for (const FString& Key : OntoTwinPlacedLight::LibraryKeys())
         {

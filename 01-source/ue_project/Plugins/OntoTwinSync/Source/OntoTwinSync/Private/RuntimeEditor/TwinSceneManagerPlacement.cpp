@@ -147,11 +147,19 @@ void ATwinSceneManager::TickModelPlacement(APlayerController* PC, float DeltaTim
         Query.AddIgnoredActor(PlacementPreview);
         Query.AddIgnoredActor(RuntimeGizmo);
         Query.AddIgnoredActor(PC->GetPawn());
+        // OPT-14: keep light placement within 50 m so dragging across glass windows cannot drop lights onto distant skyboxes.
+        const double MaxTraceDistance = bPlacementIsLight ? 5000. : 1000000.;
         const bool bHit = !bOverPanel && PC->DeprojectMousePositionToWorld(Origin, Direction)
-            && GetWorld()->LineTraceSingleByChannel(Hit, Origin, Origin + Direction * 1000000., ECC_Visibility, Query);
+            && GetWorld()->LineTraceSingleByChannel(Hit, Origin, Origin + Direction * MaxTraceDistance, ECC_Visibility, Query);
         PlacementPreview->SetActorHiddenInGame(!bHit);
         if (!bHit)
         {
+            if (bPlacementIsLight && !bOverPanel
+                && (bReleased || (!bPlacementDrag && PC->WasInputKeyJustPressed(EKeys::LeftMouseButton))))
+            {
+                if (RuntimeEditorPanel)
+                    RuntimeEditorPanel->ShowToast(TEXT("请将灯光放在 50 米内的墙面、天花板或地面上"), EOntoTwinRuntimeToastType::Warning);
+            }
             if (bReleased) CancelModelPlacement();
             return;
         }

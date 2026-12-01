@@ -352,10 +352,22 @@ public:
     void CancelUnconfirmedModelPlacement();
 
     // ── 4.7 NEW-16 placed lights ─────────────────────────────────────────
+    struct FPlacedLightListItem
+    {
+        FString Id;
+        FString DisplayName;
+        FString LightType;
+        FString ZonePath;
+        bool bEnabled = true;
+        bool bCastShadows = false;
+    };
     bool RuntimeSelectionHasPlacedLight() const;
     /** The single selected instance when it is a placed light, else null. */
     ATwinInstance* GetSelectedPlacedLight() const;
     void CountPlacedLights(int32& OutTotal, int32& OutShadowed) const;
+    void GetPlacedLightsList(TArray<FPlacedLightListItem>& OutItems) const;
+    bool FocusPlacedLight(const FString& InstanceId);
+    bool DeletePlacedLightById(const FString& InstanceId);
     int32 GetPlacedLightMax() const { return PlacedLightMax; }
     int32 GetPlacedLightMaxShadowed() const { return PlacedLightMaxShadowed; }
     bool CanAddPlacedLight(FString& OutReason) const;

@@ -42,6 +42,10 @@ assert.ok(
     component.template.indexOf('aria-label="天气"') < component.template.indexOf('<placed-lights-panel'),
     'weather sits with global lighting above placed lights',
 );
+assert.doesNotMatch(component.template, /env-weather-note/, 'no redundant permanent weather hint line');
+assert.doesNotMatch(placedLightsComponent.template, /本组开|本组关/, 'uses toggle switch instead of rigid 本组开/本组关 buttons');
+assert.match(placedLightsComponent.template, /role="switch"/, 'room and light toggles use accessible switch controls');
+assert.match(placedLightsComponent.template, /移入回收站/, 'web placed lights panel supports deleting lights to trash with confirmation modal');
 
 // Mount with a fake axios to check the multi-UE summary wording (D35).
 const environment = {

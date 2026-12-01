@@ -196,7 +196,6 @@
                       :disabled="!strengthEnabled" @click="weather.intensity=item.id">{{ item.label }}</button>
                   </div>
                 </div>
-                <p v-if="!weatherGray" class="env-weather-note">{{ weatherHint(weather.type) }}</p>
               </div>
             </section>
           </div>

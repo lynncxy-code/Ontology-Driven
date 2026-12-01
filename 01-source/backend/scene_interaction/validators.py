@@ -89,9 +89,12 @@ def project_route_provides_spawn(config, project_routes=None):
     )
 
 
-def validate_roaming_config(config, catalog, project_routes=None):
+def validate_roaming_config(config, catalog, project_routes=None, *, allow_anchor_spawn=False):
     if not isinstance(config, dict):
         raise SceneInteractionValidationError("人物漫游配置必须是对象")
+
+    if isinstance(config.get("spawn"), dict) and config["spawn"].get("_allow_without_frame"):
+        allow_anchor_spawn = True
 
     errors = []
     result = copy.deepcopy(config)
@@ -171,7 +174,7 @@ def validate_roaming_config(config, catalog, project_routes=None):
                 "mode": "ue_anchor",
                 "anchor_id": anchor_id or "",
             }
-            if result["enabled"] and not route_provides_spawn:
+            if result["enabled"] and not route_provides_spawn and not allow_anchor_spawn:
                 _error(
                     spawn_errors,
                     "spawn.mode",

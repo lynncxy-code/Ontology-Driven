@@ -149,6 +149,7 @@ public:
 private:
     friend class FOntoTwinBusinessHighlightTest;
     friend class FOntoTwinUnboundLevelStandaloneTest;
+    friend class FOntoTwinLevelBindingPriorityTest;
     UPROPERTY()
     ATwinSceneManager* SceneManager = nullptr;
 

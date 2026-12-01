@@ -127,6 +127,17 @@ bool IsSupportedActorBlueprintClass(const UClass* GeneratedClass, FString& OutRe
     OutReason = TEXT("Actor Blueprint");
     return true;
 }
+
+// BUG-35: carry this level's own dataset; the configured ProjectId is only a fallback.
+void ApplyConnection(TSharedRef<IHttpRequest, ESPMode::ThreadSafe> Request, const UActorComponent* Component)
+{
+    const ATwinSceneManager* Manager = Cast<ATwinSceneManager>(Component->GetOwner());
+    if (Manager && !Manager->GetBoundProjectId().IsEmpty())
+    {
+        Request->SetHeader(TEXT("X-OntoTwin-Project-Id"), Manager->GetBoundProjectId());
+    }
+    OntoTwinConnectionContext::Apply(Request, Component->GetWorld());
+}
 }
 
 
@@ -229,7 +240,7 @@ void UOntoTwinUEAssetCatalogSyncComponent::PublishFolderIndex()
     Request->SetHeader(TEXT("Content-Type"), TEXT("application/json"));
     Request->SetHeader(TEXT("X-OntoTwin-UE-Project-Id"), UEProjectId);
     Request->SetHeader(TEXT("X-OntoTwin-UE-Project-Name"), UEProjectName);
-    OntoTwinConnectionContext::Apply(Request, GetWorld());
+    ApplyConnection(Request, this);
     Request->SetContentAsString(BodyString);
     bFolderIndexRequestInFlight = true;
     FolderIndexRefreshElapsed = 0.0f;
@@ -287,7 +298,7 @@ void UOntoTwinUEAssetCatalogSyncComponent::PollScanRequest()
     Request->SetHeader(TEXT("Accept"), TEXT("application/json"));
     Request->SetHeader(TEXT("X-OntoTwin-UE-Project-Id"), UEProjectId);
     Request->SetHeader(TEXT("X-OntoTwin-UE-Project-Name"), UEProjectName);
-    OntoTwinConnectionContext::Apply(Request, GetWorld());
+    ApplyConnection(Request, this);
     bScanPollRequestInFlight = true;
 
     const TWeakObjectPtr<UOntoTwinUEAssetCatalogSyncComponent> WeakThis(this);
@@ -385,7 +396,7 @@ void UOntoTwinUEAssetCatalogSyncComponent::ReportScanRequestFailure(
     Request->SetHeader(TEXT("Content-Type"), TEXT("application/json"));
     Request->SetHeader(TEXT("X-OntoTwin-UE-Project-Id"), UEProjectId);
     Request->SetHeader(TEXT("X-OntoTwin-UE-Project-Name"), UEProjectName);
-    OntoTwinConnectionContext::Apply(Request, GetWorld());
+    ApplyConnection(Request, this);
     Request->SetContentAsString(BodyString);
     Request->ProcessRequest();
     ActiveScanRequestId.Empty();
@@ -702,7 +713,7 @@ void UOntoTwinUEAssetCatalogSyncComponent::SyncCatalogForRoots(
     Request->SetHeader(TEXT("Content-Type"), TEXT("application/json"));
     Request->SetHeader(TEXT("X-OntoTwin-UE-Project-Id"), UEProjectId);
     Request->SetHeader(TEXT("X-OntoTwin-UE-Project-Name"), UEProjectName);
-    OntoTwinConnectionContext::Apply(Request, GetWorld());
+    ApplyConnection(Request, this);
     Request->SetContentAsString(BodyString);
     bRequestInFlight = true;
 

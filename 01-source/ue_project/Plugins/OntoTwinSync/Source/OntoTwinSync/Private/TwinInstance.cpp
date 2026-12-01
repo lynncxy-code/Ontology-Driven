@@ -2276,6 +2276,10 @@ void ATwinInstance::LoadRemoteGltf(const FString& StableId)
     Request->SetTimeout(180.0f);
     Request->SetHeader(TEXT("X-OntoTwin-UE-Project-Id"), UEProjectId);
     Request->SetHeader(TEXT("X-OntoTwin-UE-Project-Name"), UEProjectName);
+    if (!Manager->GetBoundProjectId().IsEmpty())
+    {
+        Request->SetHeader(TEXT("X-OntoTwin-Project-Id"), Manager->GetBoundProjectId());
+    }
     OntoTwinConnectionContext::Apply(Request, GetWorld());
 
     const FString ExpectId = StableId;

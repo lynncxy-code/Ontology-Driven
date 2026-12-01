@@ -261,12 +261,25 @@ void ATwinSceneManager::EnsureSceneId()
 
 // ── BeginPlay ────────────────────────────────────────────────────────────────
 
-void ATwinSceneManager::PostLoad()
+void ATwinSceneManager::ApplyDeploymentSettings()
 {
-    Super::PostLoad();
     BackendBaseUrl = OntoTwinConnectionContext::Setting(TEXT("BackendBaseUrl"), BackendBaseUrl);
     UEProjectId = OntoTwinConnectionContext::Setting(TEXT("UEProjectId"), UEProjectId);
     BoundProjectId = OntoTwinConnectionContext::Setting(TEXT("ProjectId"), BoundProjectId);
+}
+
+void ATwinSceneManager::PostLoad()
+{
+    Super::PostLoad();
+    ApplyDeploymentSettings();
+}
+
+// BUG-35: a manager newly dragged into a level shows and checks the configured backend
+// straight away, instead of the class default until the level is saved and reopened.
+void ATwinSceneManager::PostActorCreated()
+{
+    Super::PostActorCreated();
+    ApplyDeploymentSettings();
 }
 
 void ATwinSceneManager::BeginPlay()
@@ -274,9 +287,7 @@ void ATwinSceneManager::BeginPlay()
     // Customer releases can override serialized level defaults without rebuilding the map.
     // Resolve the backend before Super::BeginPlay(), because that starts actor components and
     // SceneInteractionManager immediately performs its first runtime projection request.
-    BackendBaseUrl = OntoTwinConnectionContext::Setting(TEXT("BackendBaseUrl"), BackendBaseUrl);
-    UEProjectId = OntoTwinConnectionContext::Setting(TEXT("UEProjectId"), UEProjectId);
-    BoundProjectId = OntoTwinConnectionContext::Setting(TEXT("ProjectId"), BoundProjectId);
+    ApplyDeploymentSettings();
     FString BackendBaseUrlOverride;
     const bool bHasBackendBaseUrlOverride = FParse::Value(
             FCommandLine::Get(),

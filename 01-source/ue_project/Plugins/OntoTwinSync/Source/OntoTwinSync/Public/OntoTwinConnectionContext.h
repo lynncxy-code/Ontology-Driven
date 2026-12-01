@@ -36,7 +36,13 @@ inline void Apply(TSharedRef<IHttpRequest, ESPMode::ThreadSafe> Request, const U
     if (!RunId.IsEmpty()) Request->SetHeader(TEXT("X-OntoTwin-UE-Run-Id"), RunId);
     const FString ProjectId = Setting(TEXT("ProjectId"));
     if (ProjectId.IsEmpty()) return;
-    Request->SetHeader(TEXT("X-OntoTwin-Project-Id"), ProjectId);
+    // BUG-35: the configured ProjectId is only a fallback. A dataset the caller already
+    // resolved from this level's own binding wins, so levels bound to other datasets
+    // (4.7 NEW-14 level switch) keep working.
+    if (Request->GetHeader(TEXT("X-OntoTwin-Project-Id")).IsEmpty())
+    {
+        Request->SetHeader(TEXT("X-OntoTwin-Project-Id"), ProjectId);
+    }
     const FString UEProjectId = Setting(TEXT("UEProjectId"));
     if (!UEProjectId.IsEmpty()) Request->SetHeader(TEXT("X-OntoTwin-UE-Project-Id"), UEProjectId);
     // Use the actual level; a different level must not borrow this level's binding.

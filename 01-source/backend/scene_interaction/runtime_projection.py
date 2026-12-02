@@ -59,15 +59,35 @@ def calibration_material(project, frame_id):
     return frame, frame_to_ue, ue_to_canonical, fingerprint
 
 
+def has_published_spatial_frames(project):
+    """Return True when the project has at least one published calibrated image frame."""
+    for frame in (project or {}).get("frames") or []:
+        if (
+            frame.get("kind") != "image"
+            or frame.get("status") != "published"
+            or not frame.get("image")
+        ):
+            continue
+        to_ue = frame.get("to_ue")
+        if isinstance(to_ue, dict):
+            to_ue = to_ue.get("matrix")
+        if to_ue:
+            return True
+    return False
+
+
 def prepare_spawn_for_save(project, spawn):
     if not isinstance(spawn, dict):
         return spawn
     result = copy.deepcopy(spawn)
     if result.get("mode") == "ue_anchor":
-        return {
+        prepared = {
             "mode": "ue_anchor",
             "anchor_id": str(result.get("anchor_id") or "").strip(),
         }
+        if not has_published_spatial_frames(project):
+            prepared["_allow_without_frame"] = True
+        return prepared
     frame_id = str(result.get("frame_id") or "").strip()
     if not frame_id:
         return result

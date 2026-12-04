@@ -903,7 +903,7 @@ class ProjectStorePG(ProjectStore):
                 cur.execute(
                     """SELECT p.id, p.name, p.created_at, p.dataset, p.schema_version,
                               (SELECT count(*) FROM object_type o
-                                 WHERE o.project_id = p.id AND o.deleted_at IS NULL),
+                                 WHERE o.project_id = p.id AND o.deleted_at IS NULL AND COALESCE(o.rid, '') <> 'ontotwin.placed_light'),
                               (SELECT count(*) FROM instance i
                                  WHERE i.project_id = p.id AND i.deleted_at IS NULL AND COALESCE(i.object_type_rid, '') NOT IN ('ontotwin.scene_object', 'ontotwin.placed_light')),
                               (SELECT count(DISTINCT i.zone_id) FROM instance i

@@ -71,7 +71,7 @@ void ATwinSceneManager::RunObjectHistory(const FRuntimeEditCommand& Command,int3
                 { Message+=TEXT("  ")+Reason->AsString()+TEXT("\n"); bAttached=true; }
                 if (!Item->GetBoolField(TEXT("scenery"))) Message+=TEXT("编号将回到实例清单的待投产状态。\n");
             }
-            Message+=TEXT("删除后进入回收站，可在网页恢复。");
+            Message+=TEXT("删除后进入回收站，可在后台恢复。");
             if (Direction == 0 || bAttached)
                 RuntimeEditorPanel->ConfirmObjectDeletion(Message,FSimpleDelegate::CreateWeakLambda(this,
                     [this,Command,Direction]{RunObjectHistory(Command,Direction,true);}));

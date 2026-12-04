@@ -5,6 +5,8 @@
 #include "TwinInstance.h"
 #include "TwinSceneManager.h"
 #include "UI/OntoTwinGlassTheme.h"
+#include "Widgets/Images/SImage.h"
+#include "Widgets/Input/SButton.h"
 #include "Widgets/Input/SCheckBox.h"
 #include "Widgets/Input/SEditableTextBox.h"
 #include "Widgets/Input/SNumericEntryBox.h"
@@ -13,6 +15,7 @@
 #include "Widgets/Layout/SBorder.h"
 #include "Widgets/Layout/SBox.h"
 #include "Widgets/Layout/SGridPanel.h"
+#include "Widgets/Layout/SScrollBox.h"
 #include "Widgets/SBoxPanel.h"
 #include "Widgets/Text/STextBlock.h"
 
@@ -133,7 +136,7 @@ public:
                         {
                             return FText::FromString(TEXT("灯光 · ") + OntoTwinPlacedLight::TypeLabel(LightType()));
                         })
-                        .ToolTipText(FText::FromString(TEXT("灯的参数改完立即保存，约 1 秒同步到网页；位置和朝向跟着“保存修改”走")))
+                        .ToolTipText(FText::FromString(TEXT("灯的参数改完立即保存，约 1 秒同步到后台；位置和朝向跟着“保存修改”走")))
                     ]
                     + SVerticalBox::Slot().AutoHeight()[Grid]
                 ]
@@ -317,9 +320,227 @@ private:
         Manager->SetNumericTransform(Field, Value);
     }
 };
+class SOntoTwinPlacedLightRoster : public SCompoundWidget
+{
+public:
+    SLATE_BEGIN_ARGS(SOntoTwinPlacedLightRoster) {}
+        SLATE_ARGUMENT(TFunction<ATwinSceneManager*()>, Manager)
+    SLATE_END_ARGS()
+
+    void Construct(const FArguments& Args)
+    {
+        GetManager = Args._Manager;
+        RowBrush = FSlateRoundedBoxBrush(FLinearColor(1.f, 1.f, 1.f, .05f), 6.f, FLinearColor(1.f, 1.f, 1.f, .10f), 1.f);
+        SelectedRowBrush = FSlateRoundedBoxBrush(FLinearColor(1.f, 1.f, 1.f, .12f), 6.f, FLinearColor(1.f, .86f, .45f, .55f), 1.f);
+        DotOnBrush = FSlateRoundedBoxBrush(FLinearColor(1.f, .82f, .35f, 1.f), 3.5f, FVector2f(7.f, 7.f));
+        DotOffBrush = FSlateRoundedBoxBrush(FLinearColor(.52f, .52f, .56f, .75f), 3.5f, FVector2f(7.f, 7.f));
+        ActionBtnStyle = FCoreStyle::Get().GetWidgetStyle<FButtonStyle>(TEXT("Button"));
+        const FSlateRoundedBoxBrush BtnNormal(FLinearColor(1.f, 1.f, 1.f, .08f), 4.f, FLinearColor(1.f, 1.f, 1.f, .14f), 1.f);
+        const FSlateRoundedBoxBrush BtnHover(FLinearColor(1.f, 1.f, 1.f, .16f), 4.f, FLinearColor(1.f, 1.f, 1.f, .24f), 1.f);
+        const FSlateRoundedBoxBrush BtnPressed(FLinearColor(1.f, 1.f, 1.f, .22f), 4.f, FLinearColor(1.f, 1.f, 1.f, .28f), 1.f);
+        ActionBtnStyle.SetNormal(BtnNormal).SetHovered(BtnHover).SetPressed(BtnPressed)
+            .SetNormalPadding(FMargin(7.f, 3.f)).SetPressedPadding(FMargin(7.f, 3.f));
+
+        RowBodyBtnStyle = ActionBtnStyle;
+        RowBodyBtnStyle.SetNormal(FSlateNoResource()).SetHovered(FSlateNoResource()).SetPressed(FSlateNoResource())
+            .SetNormalPadding(FMargin(0.f)).SetPressedPadding(FMargin(0.f));
+
+        ChildSlot
+        [
+            SNew(SVerticalBox)
+            + SVerticalBox::Slot().AutoHeight().Padding(0.f, 10.f, 0.f, 6.f)
+            [
+                SNew(SBorder)
+                .BorderImage(FCoreStyle::Get().GetBrush(TEXT("WhiteBrush")))
+                .BorderBackgroundColor(FLinearColor(1.f, 1.f, 1.f, .10f))
+                .Padding(FMargin(0.f, 1.f, 0.f, 0.f))
+                [SNullWidget::NullWidget]
+            ]
+            + SVerticalBox::Slot().AutoHeight().Padding(0.f, 0.f, 0.f, 6.f)
+            [
+                SNew(SHorizontalBox)
+                + SHorizontalBox::Slot().FillWidth(1.f).VAlign(VAlign_Center)
+                [
+                    SAssignNew(HeaderText, STextBlock)
+                    .Font(FOntoTwinGlassTheme::Font(12.f, true))
+                    .ColorAndOpacity(FOntoTwinGlassTheme::PrimaryText())
+                    .Text(FText::FromString(TEXT("已摆放的灯（0 / 64）")))
+                ]
+                + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
+                [
+                    SNew(STextBlock)
+                    .Font(FOntoTwinGlassTheme::Font(10.f))
+                    .ColorAndOpacity(FOntoTwinGlassTheme::MutedText())
+                    .Text(FText::FromString(TEXT("点击行可飞镜定位")))
+                ]
+            ]
+            + SVerticalBox::Slot().FillHeight(1.f)
+            [
+                SAssignNew(ListScroll, SScrollBox)
+            ]
+        ];
+    }
+
+    virtual void Tick(const FGeometry& Geometry, const double Time, const float DeltaTime) override
+    {
+        SCompoundWidget::Tick(Geometry, Time, DeltaTime);
+        ATwinSceneManager* Manager = GetManager ? GetManager() : nullptr;
+        TArray<ATwinSceneManager::FPlacedLightListItem> Items;
+        FString SelectedId;
+        int32 MaxLights = 64;
+        bool bCanDelete = false;
+        if (Manager)
+        {
+            Manager->GetPlacedLightsList(Items);
+            if (const ATwinInstance* Sel = Manager->GetSelectedPlacedLight()) SelectedId = Sel->GetInstanceId();
+            MaxLights = Manager->GetPlacedLightMax();
+            bCanDelete = Manager->CanPlaceRuntimeModel() && !Manager->IsRuntimeEditSaving();
+        }
+        FString Signature = FString::Printf(TEXT("%d|%d|%d|%s"), Items.Num(), MaxLights, bCanDelete ? 1 : 0, *SelectedId);
+        for (const auto& Item : Items)
+        {
+            Signature += FString::Printf(TEXT("|%s:%s:%s:%s:%d:%d"),
+                *Item.Id, *Item.DisplayName, *Item.LightType, *Item.ZonePath, Item.bEnabled ? 1 : 0, Item.bCastShadows ? 1 : 0);
+        }
+        if (Signature == CachedSignature) return;
+        CachedSignature = MoveTemp(Signature);
+        Rebuild(Items, SelectedId, MaxLights, bCanDelete);
+    }
+
+private:
+    TFunction<ATwinSceneManager*()> GetManager;
+    TSharedPtr<STextBlock> HeaderText;
+    TSharedPtr<SScrollBox> ListScroll;
+    FSlateRoundedBoxBrush RowBrush = FSlateRoundedBoxBrush(FLinearColor::Transparent, 6.f);
+    FSlateRoundedBoxBrush SelectedRowBrush = FSlateRoundedBoxBrush(FLinearColor::Transparent, 6.f);
+    FSlateRoundedBoxBrush DotOnBrush = FSlateRoundedBoxBrush(FLinearColor::White, 3.5f);
+    FSlateRoundedBoxBrush DotOffBrush = FSlateRoundedBoxBrush(FLinearColor::Gray, 3.5f);
+    FButtonStyle ActionBtnStyle;
+    FButtonStyle RowBodyBtnStyle;
+    FString CachedSignature;
+
+    void Rebuild(const TArray<ATwinSceneManager::FPlacedLightListItem>& Items,
+                 const FString& SelectedId, int32 MaxLights, bool bCanDelete)
+    {
+        if (HeaderText)
+            HeaderText->SetText(FText::FromString(FString::Printf(TEXT("已摆放的灯（%d / %d）"), Items.Num(), MaxLights)));
+        if (!ListScroll) return;
+        ListScroll->ClearChildren();
+        if (Items.IsEmpty())
+        {
+            ListScroll->AddSlot().Padding(0.f, 12.f)
+            [
+                SNew(STextBlock)
+                .Font(FOntoTwinGlassTheme::Font(11.f))
+                .ColorAndOpacity(FOntoTwinGlassTheme::MutedText())
+                .AutoWrapText(true)
+                .Text(FText::FromString(TEXT("当前关卡还没有摆放的灯，点击或拖入上方灯光即可摆放。")))
+            ];
+            return;
+        }
+        for (const auto& Item : Items)
+        {
+            const bool bSelected = Item.Id == SelectedId;
+            const FString LightId = Item.Id;
+            FString Meta = OntoTwinPlacedLight::TypeLabel(Item.LightType);
+            Meta += TEXT(" · ") + (Item.ZonePath.IsEmpty() ? FString(TEXT("未分配")) : Item.ZonePath);
+            if (Item.bCastShadows) Meta += TEXT(" · 阴影");
+            if (!Item.bEnabled) Meta += TEXT(" · 已关");
+
+            ListScroll->AddSlot().Padding(0.f, 0.f, 0.f, 5.f)
+            [
+                SNew(SBorder)
+                .BorderImage(bSelected ? &SelectedRowBrush : &RowBrush)
+                .Padding(FMargin(8.f, 6.f))
+                [
+                    SNew(SHorizontalBox)
+                    + SHorizontalBox::Slot().FillWidth(1.f).VAlign(VAlign_Center)
+                    [
+                        SNew(SButton)
+                        .ButtonStyle(&RowBodyBtnStyle)
+                        .ToolTipText(FText::FromString(TEXT("选中并将镜头飞到这盏灯前")))
+                        .OnClicked_Lambda([this, LightId]
+                        {
+                            if (ATwinSceneManager* M = GetManager ? GetManager() : nullptr)
+                                M->FocusPlacedLight(LightId);
+                            return FReply::Handled();
+                        })
+                        [
+                            SNew(SHorizontalBox)
+                            + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(0.f, 0.f, 7.f, 0.f)
+                            [
+                                SNew(SImage).Image(Item.bEnabled ? &DotOnBrush : &DotOffBrush)
+                            ]
+                            + SHorizontalBox::Slot().FillWidth(1.f).VAlign(VAlign_Center)
+                            [
+                                SNew(SVerticalBox)
+                                + SVerticalBox::Slot().AutoHeight()
+                                [
+                                    SNew(STextBlock)
+                                    .Font(FOntoTwinGlassTheme::Font(11.f, bSelected))
+                                    .ColorAndOpacity(Item.bEnabled ? FOntoTwinGlassTheme::PrimaryText() : FOntoTwinGlassTheme::MutedText())
+                                    .Text(FText::FromString(Item.DisplayName))
+                                ]
+                                + SVerticalBox::Slot().AutoHeight().Padding(0.f, 1.f, 0.f, 0.f)
+                                [
+                                    SNew(STextBlock)
+                                    .Font(FOntoTwinGlassTheme::Font(9.5f))
+                                    .ColorAndOpacity(FOntoTwinGlassTheme::MutedText())
+                                    .Text(FText::FromString(Meta))
+                                ]
+                            ]
+                        ]
+                    ]
+                    + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(6.f, 0.f, 4.f, 0.f)
+                    [
+                        SNew(SButton)
+                        .ButtonStyle(&ActionBtnStyle)
+                        .ToolTipText(FText::FromString(TEXT("定位并选中这盏灯")))
+                        .OnClicked_Lambda([this, LightId]
+                        {
+                            if (ATwinSceneManager* M = GetManager ? GetManager() : nullptr)
+                                M->FocusPlacedLight(LightId);
+                            return FReply::Handled();
+                        })
+                        [
+                            SNew(STextBlock)
+                            .Font(FOntoTwinGlassTheme::Font(10.f))
+                            .ColorAndOpacity(FOntoTwinGlassTheme::PrimaryText())
+                            .Text(FText::FromString(TEXT("定位")))
+                        ]
+                    ]
+                    + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
+                    [
+                        SNew(SButton)
+                        .ButtonStyle(&ActionBtnStyle)
+                        .IsEnabled(bCanDelete)
+                        .ToolTipText(FText::FromString(TEXT("移入回收站")))
+                        .OnClicked_Lambda([this, LightId]
+                        {
+                            if (ATwinSceneManager* M = GetManager ? GetManager() : nullptr)
+                                M->DeletePlacedLightById(LightId);
+                            return FReply::Handled();
+                        })
+                        [
+                            SNew(STextBlock)
+                            .Font(FOntoTwinGlassTheme::Font(10.f))
+                            .ColorAndOpacity(FLinearColor(.96f, .46f, .42f, 1.f))
+                            .Text(FText::FromString(TEXT("删除")))
+                        ]
+                    ]
+                ]
+            ];
+        }
+    }
+};
 }
 
 TSharedRef<SWidget> MakePlacedLightPanel(TFunction<ATwinSceneManager*()> GetManager)
 {
     return SNew(SOntoTwinPlacedLightPanel).Manager(MoveTemp(GetManager));
+}
+
+TSharedRef<SWidget> MakePlacedLightRoster(TFunction<ATwinSceneManager*()> GetManager)
+{
+    return SNew(SOntoTwinPlacedLightRoster).Manager(MoveTemp(GetManager));
 }

@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "Components/ActorComponent.h"
 #include "Dom/JsonObject.h"
+#include "Engine/Scene.h"
 #include "ScenePresentation/OntoTwinEnvironmentPresetAsset.h"
 #include "ScenePresentation/OntoTwinWeatherProvider.h"
 #include "OntoTwinEnvironmentComponent.generated.h"
@@ -176,7 +177,10 @@ private:
     TWeakObjectPtr<USkyAtmosphereComponent> Atmosphere;
     TArray<FSkySphereParam> SkySphereParams;
     float BaselineExposureBias = 0.0f;
+    bool bHasBaselineAutoExposureMinBrightness = false;
+    float BaselineAutoExposureMinBrightness = 0.0f;
     float BaselineWhiteTemp = 6500.0f;
+    TEnumAsByte<ETemperatureMethod> BaselineTemperatureType = ETemperatureMethod::TEMP_WhiteBalance;
     bool bSnapshotCaptured = false;
     bool bBakedLighting = false;
 

@@ -5278,7 +5278,7 @@ bool UTwinInteractionManagerComponent::CompleteWebOpen(
     LastWebInteractionMessage = bRuntimeReady
         ? FailureMessage
         : (bLevelUnbound
-            ? TEXT("当前关卡尚未绑定数据集，请在网页数据集卡片中绑定。")
+            ? TEXT("当前关卡尚未绑定数据集，请在后台数据集卡片中绑定。")
             : TEXT("Web 配置尚未就绪，请稍后重试。"));
     // Scene selection must stay lightweight. A failed instance-detail lookup
     // records the message for the next explicit Tab-opened Dock, but must not
@@ -5340,7 +5340,7 @@ FString UTwinInteractionManagerComponent::GetHudDetailText() const
     {
         Text = bPendingReload
             ? TEXT("存在待重载配置，可点击“重载人物”应用。")
-            : TEXT("可在当前会话切换人物、视角或线路；人物选择不会改写网页默认配置。");
+            : TEXT("可在当前会话切换人物、视角或线路；人物选择不会改写后台默认配置。");
     }
     if (!bBackendOnline) Text += TEXT("  后端离线，当前使用最后一次有效配置。");
     if (!BindingWarning.IsEmpty()) Text += TEXT("\n") + BindingWarning;

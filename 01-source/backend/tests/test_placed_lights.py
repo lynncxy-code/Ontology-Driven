@@ -238,6 +238,18 @@ def test_lights_stay_out_of_device_lists_business_views_and_exports(client, boun
     assert not any(iid in path for path in paths)
     listed = next(item for item in bound.list_projects() if item["id"] == "p_test")
     assert listed["instance_count"] == 1  # the device, not the light
+    expected_types = sum(1 for rid in project["object_types"] if rid != TYPE_RID)
+    assert listed["type_count"] == expected_types  # excludes ontotwin.placed_light
+    # OPT-14: zone summary also excludes placed lights (even when a room has only lights).
+    bound.transact_project("p_test", lambda p: p["zones"].update(
+        {"office": {"zone_id": "office", "name": "办公室", "parent_zone_id": "f2", "level": "room"}}))
+    resp, _ = create(client, "spot", zone_id="office")
+    assert resp.status_code == 201
+    zones_summary = client.get("/api/v2/zones", headers=HEADERS).get_json()
+    by_id = {z["id"]: z for z in zones_summary["zones"]}
+    assert by_id["meeting"]["instance_count"] == 1
+    assert by_id["office"]["instance_count"] == 0
+    assert zones_summary["total_instances"] == 1
 
 
 def test_dataset_export_import_keeps_lights_without_warnings(bound, tmp_path):
@@ -277,3 +289,42 @@ def test_dataset_export_import_keeps_lights_without_warnings(bound, tmp_path):
     assert lights[0]["zone_id"] == "meeting"
     assert imported["object_types"][TYPE_RID]["injected_interfaces"] == ["I3D_Spatial"]
     assert imported["scene_interactions"]["environment"]["placed_light_limits"] == {"max_lights": 100, "max_shadowed": 8}
+
+
+def test_web_delete_moves_only_placed_lights_to_trash(client, bound, web):
+    first = create(client, "point", zone_id="meeting")[0].json["instance_id"]
+    second = create(client, "spot", zone_id="meeting")[0].json["instance_id"]
+    bound.transact_project("p_test", lambda p: p["instances"].update(
+        {"dev-1": {"id": "dev-1", "object_type_rid": "PE16A", "zone_id": "meeting", "raw_state": {}}}))
+
+    # Wrong project id is rejected with 409.
+    mismatch = web.post("/api/v2/scene-interactions/placed-lights/delete", json={
+        "expected_project_id": "p_other", "ids": [first]})
+    assert mismatch.status_code == 409
+
+    # Business devices cannot be deleted through the placed-light endpoint.
+    device_try = web.post("/api/v2/scene-interactions/placed-lights/delete", json={
+        "expected_project_id": "p_test", "ids": ["dev-1"]})
+    assert device_try.status_code == 404
+    assert "dev-1" in bound.read_project("p_test")["instances"]
+
+    # Deleting a placed light moves it to trash and updates the overview immediately.
+    deleted = web.post("/api/v2/scene-interactions/placed-lights/delete", json={
+        "expected_project_id": "p_test", "ids": [first]})
+    assert deleted.status_code == 200, deleted.json
+    assert deleted.json["deleted"] == [first]
+    assert [item["id"] for item in deleted.json["lights"]] == [second]
+    assert deleted.json["usage"]["lights"] == 1
+    assert first not in bound.read_project("p_test")["instances"]
+    trash_entries = [e for e in bound.list_trash() if e.get("instance_id") == first]
+    assert len(trash_entries) == 1
+
+    # Deleting it a second time returns 404.
+    again = web.post("/api/v2/scene-interactions/placed-lights/delete", json={
+        "expected_project_id": "p_test", "ids": [first]})
+    assert again.status_code == 404
+
+    # Can be restored from trash back into the active light list.
+    bound.restore_trash(trash_entries[0]["id"])
+    restored_ov = web.get("/api/v2/scene-interactions/placed-lights").json
+    assert sorted(item["id"] for item in restored_ov["lights"]) == sorted([first, second])

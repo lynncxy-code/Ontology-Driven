@@ -1,13 +1,12 @@
-"""Routes for placed lights (4.7 NEW-16).
+"""Routes for placed lights (4.7 NEW-16 / OPT-14).
 
 Web (session, current dataset):
   GET  /api/v2/scene-interactions/placed-lights          lights grouped data, usage, limits
   POST /api/v2/scene-interactions/placed-lights          {expected_project_id, updates:[...]}
+  POST /api/v2/scene-interactions/placed-lights/delete   {expected_project_id, ids:[...]} (soft-delete to trash)
 UE (level identity, same guard as F10 placement):
   POST /api/v2/runtime-editor/placed-lights              create one light
   POST /api/v2/runtime-editor/placed-lights/update       {expected_project_id, updates:[...]}
-
-There is deliberately no web endpoint that creates or deletes a light (D27).
 """
 
 from uuid import UUID
@@ -87,6 +86,42 @@ def register_placed_light_web_routes(blueprint, project_store):
         except (ApiError, PlacedLightValidationError, ProjectMismatch) as exc:
             return _error(exc)
         return jsonify(status="ok", changed=result["changed"], **result["overview"])
+
+    @blueprint.post("/api/v2/scene-interactions/placed-lights/delete")
+    def delete_placed_lights():
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict):
+            return jsonify(error="invalid_payload"), 400
+        expected = data.get("expected_project_id")
+        if not isinstance(expected, str) or not expected:
+            return jsonify(error="expected_project_id_required", message="缺少当前数据集编号"), 400
+        raw_ids = data.get("ids") if "ids" in data else ([data.get("id")] if "id" in data else [])
+        if not isinstance(raw_ids, list) or not 1 <= len(raw_ids) <= 128 or any(
+            not isinstance(item, str) or not item.strip() or len(item) > 255 for item in raw_ids
+        ):
+            return jsonify(error="invalid_light_ids", message="请选择要删除的灯光"), 400
+        ids = list(dict.fromkeys(item.strip() for item in raw_ids))
+        active = project_store.get_active_copy()
+        if not active:
+            return jsonify(error="active_project_not_found", message="当前没有打开的数据集"), 404
+        pid = active.get("id")
+        if pid != expected:
+            return _error(ProjectMismatch(expected, pid))
+        try:
+            def check_lights(project, _deleted):
+                instances = project.get("instances") or {}
+                for iid in ids:
+                    if not is_placed_light(instances.get(iid)):
+                        raise ApiError(404, "这盏灯已删除，请刷新", "not_found", id=iid)
+                return ids
+
+            deleted_ids = project_store.edit_runtime_objects(pid, "delete", ids, ids[0], check_lights)
+            fresh = project_store.read_project(pid) or active
+        except (ApiError, PlacedLightValidationError, ProjectMismatch) as exc:
+            return _error(exc)
+        except ValueError as exc:
+            return jsonify(error="invalid_change", message=str(exc)), 409
+        return jsonify(status="ok", deleted=deleted_ids, **lights_overview(fresh))
 
 
 def register_placed_light_ue_routes(app, scene_store, snapshot):

@@ -10,6 +10,7 @@
 #include "Components/SkyLightComponent.h"
 #include "Engine/DirectionalLight.h"
 #include "Engine/ExponentialHeightFog.h"
+#include "Engine/PostProcessVolume.h"
 #include "Engine/SkyLight.h"
 #include "Engine/World.h"
 #include "Features/IModularFeatures.h"
@@ -257,6 +258,60 @@ bool FOntoTwinEnvironmentPerPresetTest::RunTest(const FString& Parameters)
     return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FOntoTwinEnvironmentColorTempModeTest,
+    "OntoTwin.Environment.ColorTemperatureModeAndExposureFloor",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FOntoTwinEnvironmentColorTempModeTest::RunTest(const FString& Parameters)
+{
+    // 1) Default level (TEMP_WhiteBalance): Dusk warms by raising WhiteTemp (>6500K), Night cools by lowering it (<6500K).
+    {
+        FEnvironmentTestWorld DefaultTest(EComponentMobility::Movable, true);
+        UOntoTwinEnvironmentComponent* Env = DefaultTest.Environment;
+        Env->ApplyRuntimeProjection(Projection(1, TEXT("dusk"), 0.0, 0.5));
+        const FPostProcessSettings& DuskPP = Env->GetPostProcessComponent()->Settings;
+        TestTrue(TEXT("WhiteBalance: TemperatureType is explicitly overridden"), DuskPP.bOverride_TemperatureType != 0);
+        TestEqual(TEXT("WhiteBalance: keeps TEMP_WhiteBalance"), DuskPP.TemperatureType.GetValue(), ETemperatureMethod::TEMP_WhiteBalance);
+        TestTrue(TEXT("WhiteBalance: Dusk raises WhiteTemp to warm"), DuskPP.bOverride_WhiteTemp != 0 && DuskPP.WhiteTemp > 7500.0f);
+
+        Env->ApplyRuntimeProjection(Projection(2, TEXT("night"), 0.0, -0.5));
+        const FPostProcessSettings& NightPP = Env->GetPostProcessComponent()->Settings;
+        TestTrue(TEXT("WhiteBalance: Night lowers WhiteTemp to cool"), NightPP.bOverride_WhiteTemp != 0 && NightPP.WhiteTemp < 5500.0f);
+    }
+
+    // 2) Level with an unbound PostProcessVolume in TEMP_ColorTemperature (inverse of WhiteBalance) + locked exposure floor.
+    {
+        FEnvironmentTestWorld ColorTempTest(EComponentMobility::Movable, true);
+        APostProcessVolume* Volume = ColorTempTest.World->SpawnActor<APostProcessVolume>();
+        Volume->bEnabled = true;
+        Volume->bUnbound = true;
+        Volume->BlendWeight = 1.0f;
+        Volume->Settings.bOverride_TemperatureType = true;
+        Volume->Settings.TemperatureType = ETemperatureMethod::TEMP_ColorTemperature;
+        Volume->Settings.bOverride_WhiteTemp = true;
+        Volume->Settings.WhiteTemp = 6500.0f;
+        Volume->Settings.bOverride_AutoExposureMinBrightness = true;
+        Volume->Settings.AutoExposureMinBrightness = 1.2f;
+
+        UOntoTwinEnvironmentComponent* Env = ColorTempTest.Environment;
+        Env->CaptureLevelSnapshot();
+
+        Env->ApplyRuntimeProjection(Projection(1, TEXT("dusk"), 0.0, 0.5));
+        const FPostProcessSettings& DuskPP = Env->GetPostProcessComponent()->Settings;
+        TestTrue(TEXT("ColorTemp: TemperatureType is explicitly overridden"), DuskPP.bOverride_TemperatureType != 0);
+        TestEqual(TEXT("ColorTemp: preserves TEMP_ColorTemperature"), DuskPP.TemperatureType.GetValue(), ETemperatureMethod::TEMP_ColorTemperature);
+        TestTrue(TEXT("ColorTemp: Dusk + warm slider lowers WhiteTemp (<5500K) to stay warm"),
+            DuskPP.bOverride_WhiteTemp != 0 && DuskPP.WhiteTemp < 5500.0f);
+
+        Env->ApplyRuntimeProjection(Projection(2, TEXT("night"), 0.0, -0.5));
+        const FPostProcessSettings& NightPP = Env->GetPostProcessComponent()->Settings;
+        TestTrue(TEXT("ColorTemp: Night + cool slider raises WhiteTemp (>7500K) to stay cool"),
+            NightPP.bOverride_WhiteTemp != 0 && NightPP.WhiteTemp > 7500.0f);
+        TestTrue(TEXT("Night does not relax a stricter level AutoExposureMinBrightness"),
+            NightPP.bOverride_AutoExposureMinBrightness != 0 && NightPP.AutoExposureMinBrightness >= 1.2f);
+    }
+    return true;
+}
 
 // ---- NEW-17 weather --------------------------------------------------------
 

@@ -86,7 +86,9 @@ private:
     void UpdateLibraryVisibility();
     UPROPERTY()
     UTextBlock* ModelLibraryStatus = nullptr;
+    UPROPERTY(Transient) class UScrollBox* LibraryScroll = nullptr;
     UPROPERTY(Transient) UWrapBox* LibraryGrid = nullptr;
+    UPROPERTY(Transient) class UNativeWidgetHost* LightRosterHost = nullptr;
     UPROPERTY(Transient) class UNativeWidgetHost* PlacementFormHost = nullptr;
     TSharedPtr<class SRuntimePlacementForm> PlacementForm;
     UPROPERTY(Transient) UEditableTextBox* LibrarySearch = nullptr;

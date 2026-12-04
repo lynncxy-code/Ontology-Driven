@@ -1,7 +1,7 @@
 (function registerSceneEnvironmentWorkbench(global) {
   "use strict";
 
-  // 4.7 NEW-15 环境 · 全局灯光，NEW-17 天气。网页只存“要求的值”；UE 每 2 秒回报实际生效情况。
+  // 4.7 环境工作台（全局灯光、天气与摆放的灯）。后台只存“要求的值”；UE 每 2 秒回报实际生效情况。
   const { reactive, ref, computed, nextTick, onMounted, onBeforeUnmount, watch } = Vue;
   const clone = value => JSON.parse(JSON.stringify(value));
   // 每个灯光方案各记一套参数（产品 2026-11-29 决定）：切换方案时滑块显示该方案自己的数值。
@@ -55,13 +55,10 @@
     emits: ["dirty-change", "toast"],
     components: { PlacedLightsPanel: global.OntoTwinPlacedLightsPanel },
     template: `
-      <div class="env-console" @mouseover="showTip" @mouseout="hideTip" @focusin="showTip" @focusout="hideTip">
+      <div class="env-shell" @mouseover="showTip" @mouseout="hideTip" @focusin="showTip" @focusout="hideTip">
         <div v-if="tip.text" ref="tipEl" class="env-float-tip" :style="{left: tip.x+'px', top: tip.y+'px'}" role="tooltip">{{ tip.text }}</div>
-        <header class="env-topbar">
-          <div class="env-title-row">
-            <span class="env-eyebrow">全局灯光
-              <span class="env-tip" tabindex="0" data-env-tip="保存后 UE 约 1 秒内生效。UE 的 Tab 面板里也能临时切换方案，但不会保存。">?</span>
-            </span>
+        <div class="env-toolbar">
+          <div class="env-toolbar-left">
             <div v-if="ueReady" class="env-ue">
               <button type="button" class="env-ue-chip" :aria-expanded="ueOpen" @click="ueOpen=!ueOpen">
                 <span class="dot" :class="ueDot"></span>{{ ueChipText }}
@@ -81,97 +78,111 @@
               </div>
             </div>
           </div>
-          <div class="env-actions">
-            <span class="env-save-state" :class="{dirty}">{{ dirty ? dirtyText : '已保存' }}</span>
-            <span class="env-revision">版本 {{ state.revision }}</span>
-            <button class="btn" :disabled="state.saving||isDefault" @click="resetDraft">恢复关卡原样</button>
-            <button class="btn btn-primary" :disabled="state.saving||!dirty" @click="save">{{ state.saving ? '正在应用…' : '保存并应用' }}</button>
+          <div class="env-toolbar-right">
+            <span v-if="dirty" class="env-save-state dirty">{{ dirtyText }}</span>
+            <button class="btn btn-sm" :disabled="state.saving||isDefault" @click="resetDraft">恢复关卡原样</button>
+            <button class="btn btn-primary btn-sm" :disabled="state.saving||!dirty" @click="save">{{ state.saving ? '正在应用…' : '保存并应用' }}</button>
           </div>
-        </header>
+        </div>
 
         <div v-if="state.loading" class="env-empty">正在读取环境设置…</div>
         <div v-else-if="state.loadError" class="env-empty">
           <p>{{ state.loadError }}</p>
           <button class="btn btn-sm" @click="load">重新读取</button>
         </div>
-        <div v-else class="env-body">
-          <section class="env-card">
-            <div v-if="state.runtime.baked_lighting" class="env-warn">灯光含烘焙，部分效果不生效
-              <span class="env-tip" tabindex="0" data-env-tip="主太阳是静态或固定光源，光影提前“画”在了模型上，切夜晚或关阴影时可能残留亮面。">?</span>
-            </div>
-            <h2 class="env-card-title">灯光方案</h2>
-            <div class="env-presets" role="radiogroup" aria-label="灯光方案">
-              <button v-for="item in state.options.presets" :key="item.id" type="button" role="radio"
-                class="env-preset" :class="{active:draft.preset===item.id}" :aria-checked="draft.preset===item.id"
-                :data-env-tip="presetHint(item.id)" @click="draft.preset=item.id">
-                <span class="env-preset-name">{{ item.label }}</span>
-                <span class="env-preset-marks">
-                  <span v-if="state.saved.preset===item.id" class="env-tag env-tag-live">生效中</span>
-                  <span v-if="presetUnsaved(item.id)" class="dot dot-warn env-mark" aria-label="参数未保存" data-env-tip="参数未保存"></span>
-                  <span v-else-if="presetTuned(item.id)" class="dot dot-muted env-mark" aria-label="已微调" data-env-tip="已微调"></span>
-                </span>
-              </button>
-            </div>
+        <div v-else class="env-console">
+          <div class="env-global-grid">
+            <section class="env-card">
+              <div class="env-card-head">
+                <h2 class="env-card-title">全局灯光</h2>
+              </div>
+              <div class="env-card-body">
+                <div v-if="state.runtime.baked_lighting" class="env-warn">灯光含烘焙，部分效果不生效
+                  <span class="env-tip" tabindex="0" data-env-tip="主太阳是静态或固定光源，光影提前“画”在了模型上，切夜晚或关阴影时可能残留亮面。">?</span>
+                </div>
+                <div class="env-option-tray" role="radiogroup" aria-label="灯光方案">
+                  <button v-for="item in state.options.presets" :key="item.id" type="button" role="radio"
+                    class="env-preset" :class="{active:draft.preset===item.id}" :aria-checked="draft.preset===item.id"
+                    :data-env-tip="presetHint(item.id)" @click="draft.preset=item.id">
+                    <span class="env-preset-top">
+                      <span class="env-preset-name">{{ item.label }}</span>
+                      <span v-if="presetUnsaved(item.id)" class="dot dot-warn env-mark" aria-label="参数未保存" data-env-tip="参数未保存"></span>
+                      <span v-else-if="presetTuned(item.id)" class="dot dot-muted env-mark" aria-label="已微调" data-env-tip="已微调"></span>
+                    </span>
+                    <span class="env-preset-foot">
+                      <span v-if="state.saved.preset===item.id" class="env-live-pill"><span class="dot dot-ok"></span>生效中</span>
+                    </span>
+                  </button>
+                </div>
 
-            <div class="env-card-head env-gap">
-              <h2 class="env-card-title">{{ presetLabel(draft.preset) }}
-                <span class="env-tip" tabindex="0" data-env-tip="每个方案各记一套参数。0 为方案本来的样子。">?</span>
-              </h2>
-              <button class="btn btn-sm" type="button" :disabled="state.saving||!presetTuned(draft.preset)" @click="resetCurrent">归零</button>
-            </div>
-            <div class="env-param">
-              <div class="env-param-head">
-                <label for="env-exposure">整体亮度</label>
-                <span class="env-value">{{ signed(current.exposure_bias) }}</span>
+                <div class="env-tune">
+                  <div class="env-tune-head">
+                    <h3 class="env-tune-title">{{ presetLabel(draft.preset) }}</h3>
+                    <button class="btn btn-ghost btn-sm" type="button" :disabled="state.saving||!presetTuned(draft.preset)" @click="resetCurrent">归零</button>
+                  </div>
+                  <div class="env-param-grid">
+                    <div class="env-param">
+                      <div class="env-param-head">
+                        <label for="env-exposure">整体亮度</label>
+                        <span class="env-value">{{ signed(current.exposure_bias) }}</span>
+                      </div>
+                      <input id="env-exposure" type="range" step="0.1" v-model.number="current.exposure_bias"
+                        :min="state.options.exposure_bias[0]" :max="state.options.exposure_bias[1]">
+                      <div class="env-scale"><span>暗</span><span>亮</span></div>
+                    </div>
+                    <div class="env-param">
+                      <div class="env-param-head">
+                        <label for="env-color">色温</label>
+                        <span class="env-value">{{ colorLabel }}</span>
+                      </div>
+                      <input id="env-color" type="range" step="0.05" v-model.number="current.color_shift"
+                        :min="state.options.color_shift[0]" :max="state.options.color_shift[1]">
+                      <div class="env-scale"><span>冷</span><span>暖</span></div>
+                    </div>
+                  </div>
+                  <div class="env-check-row">
+                    <label class="env-check"><input type="checkbox" v-model="current.shadows">主太阳阴影</label>
+                  </div>
+                </div>
               </div>
-              <input id="env-exposure" type="range" step="0.1" v-model.number="current.exposure_bias"
-                :min="state.options.exposure_bias[0]" :max="state.options.exposure_bias[1]">
-              <div class="env-scale"><span>暗</span><span>亮</span></div>
-            </div>
-            <div class="env-param">
-              <div class="env-param-head">
-                <label for="env-color">色温</label>
-                <span class="env-value">{{ colorLabel }}</span>
+            </section>
+
+            <section class="env-card" :class="{'env-card-off': weatherGray}">
+              <div class="env-card-head">
+                <h2 class="env-card-title">天气</h2>
+                <span v-if="weatherPartial" class="env-muted">{{ weatherPartial }}</span>
+                <span v-else-if="weatherGray" class="env-chip-subtle">未安装插件</span>
               </div>
-              <input id="env-color" type="range" step="0.05" v-model.number="current.color_shift"
-                :min="state.options.color_shift[0]" :max="state.options.color_shift[1]">
-              <div class="env-scale"><span>冷</span><span>暖</span></div>
-            </div>
-            <div class="env-check-row">
-              <label class="env-check"><input type="checkbox" v-model="current.shadows">主太阳阴影</label>
-              <span class="env-tip" tabindex="0" data-env-tip="关卡里主太阳是否投射阴影。关掉可减轻杂乱阴影；打开时保持关卡和方案本来的阴影。">?</span>
-            </div>
-          </section>
+              <div class="env-card-body">
+                <p v-if="weatherGray" class="env-reason">未安装天气插件。</p>
+                <div class="env-option-tray env-weather" role="radiogroup" aria-label="天气">
+                  <button v-for="item in weatherTypes" :key="item.id" type="button" role="radio"
+                    class="env-preset" :class="{active:weather.type===item.id}" :aria-checked="weather.type===item.id"
+                    :disabled="weatherGray" :data-env-tip="weatherGray ? '' : weatherHint(item.id)" @click="weather.type=item.id">
+                    <span class="env-preset-top">
+                      <span class="env-preset-name">{{ item.label }}</span>
+                    </span>
+                    <span class="env-preset-foot">
+                      <span v-if="state.savedWeather.type===item.id" class="env-live-pill"><span class="dot dot-ok"></span>生效</span>
+                    </span>
+                  </button>
+                </div>
+                <div class="env-strength-block">
+                  <div class="env-strength-head">
+                    <span class="env-strength-label">强度</span>
+                  </div>
+                  <div class="env-segment" role="radiogroup" aria-label="天气强度">
+                    <button v-for="item in weatherIntensities" :key="item.id" type="button" role="radio"
+                      :class="{active:intensityActive(item.id)}" :aria-checked="intensityActive(item.id)"
+                      :disabled="!strengthEnabled" @click="weather.intensity=item.id">{{ item.label }}</button>
+                  </div>
+                </div>
+              </div>
+            </section>
+          </div>
 
           <placed-lights-panel :revision="state.revision" @toast="(message, type) => emit('toast', message, type)"
             @limits-saved="data => applyResponse(data, { keepDraft: true })"></placed-lights-panel>
-
-          <section class="env-card env-card-next" :class="{'env-card-off': weatherGray}">
-            <div class="env-card-head">
-              <h2 class="env-card-title">天气
-                <span class="env-tip" tabindex="0" data-env-tip="雨雪跟着镜头下，室内不下；阴、雨、雪会压暗阳光。UE 的 Tab 面板里也能临时切换天气，但不会保存。">?</span>
-              </h2>
-              <span v-if="weatherPartial" class="env-muted">{{ weatherPartial }}</span>
-            </div>
-            <p v-if="weatherGray" class="env-reason">本工程未安装天气插件</p>
-            <div class="env-presets env-weather" role="radiogroup" aria-label="天气">
-              <button v-for="item in weatherTypes" :key="item.id" type="button" role="radio"
-                class="env-preset" :class="{active:weather.type===item.id}" :aria-checked="weather.type===item.id"
-                :disabled="weatherGray" :data-env-tip="weatherGray ? '' : weatherHint(item.id)" @click="weather.type=item.id">
-                <span class="env-preset-name">{{ item.label }}</span>
-                <span v-if="state.savedWeather.type===item.id" class="env-tag env-tag-live">生效中</span>
-              </button>
-            </div>
-            <div class="env-strength">
-              <span class="env-strength-label">强度</span>
-              <div class="env-segment" role="radiogroup" aria-label="天气强度">
-                <button v-for="item in weatherIntensities" :key="item.id" type="button" role="radio"
-                  :class="{active:intensityActive(item.id)}" :aria-checked="intensityActive(item.id)"
-                  :disabled="!strengthEnabled" @click="weather.intensity=item.id">{{ item.label }}</button>
-              </div>
-            </div>
-          </section>
-
         </div>
       </div>`,
     setup(_, { emit }) {
@@ -223,7 +234,7 @@
         if (!runtime.online_count) return "UE 未连接";
         const g = runtimeGroups.value;
         const other = g.temporary.length + g.pending.length + g.legacy.length;
-        return other ? `${runtime.online_count} 台 UE · ${other} 台未用网页设定` : `${runtime.online_count} 台 UE 在线`;
+        return other ? `${runtime.online_count} 台 UE · ${other} 台未用后台设定` : `${runtime.online_count} 台 UE 在线`;
       });
       const ueDot = computed(() => {
         if (!state.runtime.online_count) return "dot-muted";
@@ -299,14 +310,14 @@
         }
         if (g.pending.length) parts.push(`${g.pending.length} 台正在应用最新设定`);
         if (g.legacy.length) parts.push(`${g.legacy.length} 台插件较旧，没有回报灯光`);
-        if (!parts.length) return `${runtime.online_count} 台 UE 在线，都在使用网页设定。`;
+        if (!parts.length) return `${runtime.online_count} 台 UE 在线，都在使用后台设定。`;
         return `${runtime.online_count} 台 UE 在线，其中 ${parts.join("，")}。`;
       });
       function lightingLine(item) {
         const current = `当前：${presetLabel(item.lighting_preset)}`;
-        if (item.temporary) return `${current}（临时切换，网页设定为：${presetLabel(item.web_preset || state.saved.preset)}）`;
+        if (item.temporary) return `${current}（临时切换，后台设定为：${presetLabel(item.web_preset || state.saved.preset)}）`;
         if (item.environment_revision != null && item.environment_revision < state.revision) return `${current}，正在应用最新设定`;
-        return `${current}，与网页设定一致`;
+        return `${current}，与后台设定一致`;
       }
       function clientLine(item) {
         if (!item.reports_environment) return "这台 UE 的插件版本较旧，没有回报灯光状态";
@@ -369,7 +380,7 @@
             environment: { lighting: clone(draft), weather: clone(weather) },
           });
           applyResponse(res.data);
-          emit("toast", "环境设定已保存，UE 约 1 秒内生效", "ok");
+          emit("toast", "已保存并应用", "ok");
           pollStatus();
         } catch (error) {
           const data = error.response?.data || {};

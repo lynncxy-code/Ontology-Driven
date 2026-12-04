@@ -12,7 +12,9 @@ import io
 import ipaddress
 import json
 import os
+from pathlib import Path
 import re
+import tempfile
 import time
 import uuid
 import zipfile
@@ -36,8 +38,35 @@ PACKAGE_FORMAT_VERSION = 2
 PRODUCT_VERSION = "2.3.2"
 PACKAGE_EXTENSION = ".otdataset"
 PACKAGE_MIMETYPE = "application/vnd.ontotwin.dataset-package"
-MAX_PACKAGE_BYTES = 64 * 1024 * 1024
-MAX_UNCOMPRESSED_BYTES = 64 * 1024 * 1024
+DEFAULT_MAX_PACKAGE_MB = 512
+DEFAULT_MAX_UNCOMPRESSED_MB = 2048
+
+
+def _env_limit_bytes(name, default_mb):
+    raw = os.environ.get(name)
+    if raw is None or not str(raw).strip():
+        return default_mb * 1024 * 1024
+    try:
+        value = int(str(raw).strip())
+    except ValueError:
+        return default_mb * 1024 * 1024
+    return max(1, value) * 1024 * 1024
+
+
+def format_limit(limit_bytes):
+    mb = limit_bytes / (1024 * 1024)
+    if mb >= 1024 and mb % 1024 == 0:
+        return f"{int(mb // 1024)} GB"
+    if mb == int(mb):
+        return f"{int(mb)} MB"
+    return f"{mb:.1f} MB"
+
+
+MAX_PACKAGE_BYTES = _env_limit_bytes("ONTOTWIN_PACKAGE_MAX_MB", DEFAULT_MAX_PACKAGE_MB)
+MAX_UNCOMPRESSED_BYTES = max(
+    MAX_PACKAGE_BYTES,
+    _env_limit_bytes("ONTOTWIN_PACKAGE_MAX_UNCOMPRESSED_MB", DEFAULT_MAX_UNCOMPRESSED_MB),
+)
 PAYLOAD_NAME = "project.json"
 MANIFEST_NAME = "manifest.json"
 INTEGRITY_NAME = "integrity.json"
@@ -346,6 +375,31 @@ def _safe_download_stem(value):
     return value.strip("._-")[:80] or "dataset"
 
 
+def _open_zip(package_source):
+    if isinstance(package_source, os.PathLike):
+        return zipfile.ZipFile(package_source, "r")
+    return zipfile.ZipFile(io.BytesIO(package_source), "r")
+
+
+def _read_zip_member_bounded(archive, name, max_bytes, limit_bytes):
+    chunks = []
+    total = 0
+    with archive.open(name, "r") as handle:
+        while True:
+            chunk = handle.read(attachments.CHUNK_SIZE)
+            if not chunk:
+                break
+            total += len(chunk)
+            if total > max_bytes:
+                raise DatasetPackageError(
+                    "package_expansion_too_large",
+                    f"数据集包展开后超过 {format_limit(limit_bytes)} 限制",
+                    413,
+                )
+            chunks.append(chunk)
+    return b"".join(chunks)
+
+
 class DatasetPackageService:
     def __init__(
         self,
@@ -369,11 +423,15 @@ class DatasetPackageService:
         if not os.path.isdir(self.frontend_root) and os.path.isdir('/frontend'):
             self.frontend_root = '/frontend'
 
-    def _collect_delivery(self, project):
-        files, missing = attachments.collect(project, self.asset_root)
-        web, web_missing, urls = attachments.collect_web(project, self.frontend_root)
+    def _collect_delivery_paths(self, project):
+        files, missing = attachments.collect_paths(project, self.asset_root)
+        web, web_missing, urls = attachments.collect_web_paths(project, self.frontend_root)
         files.update(web)
         return files, missing + web_missing, urls
+
+    def _collect_delivery(self, project):
+        files, missing, urls = self._collect_delivery_paths(project)
+        return {name: path.read_bytes() for name, path in files.items()}, missing, urls
 
     def _store_dataset_names(self):
         return [item.get("name") for item in self.store.all_datasets() if item.get("name")]
@@ -486,7 +544,8 @@ class DatasetPackageService:
     def export_summary(self, dataset_id):
         project, source_ue, removed = self._sanitized_export(dataset_id)
         manifest = self._manifest(project, source_ue, removed)
-        files, missing, _ = self._collect_delivery(project)
+        files, missing, _ = self._collect_delivery_paths(project)
+        size_bytes = sum(path.stat().st_size for path in files.values())
         return {
             "dataset_id": dataset_id,
             "dataset_name": manifest["source"]["dataset_name"],
@@ -496,14 +555,14 @@ class DatasetPackageService:
             "capability_dependencies": manifest["capability_dependencies"],
             "source_ue_project": source_ue,
             "excluded": manifest["excluded"],
-            "attachments": {"count": len(files), "size_bytes": sum(map(len, files.values())), "missing": missing},
+            "attachments": {"count": len(files), "size_bytes": size_bytes, "missing": missing},
         }
 
-    def export_package(self, dataset_id, data_only=False, allow_missing_attachments=False):
+    def export_package_to_file(self, dataset_id, destination_path, data_only=False, allow_missing_attachments=False):
         project, source_ue, removed = self._sanitized_export(dataset_id)
         payload = _canonical_json(project)
         manifest = self._manifest(project, source_ue, removed, payload)
-        files, missing, urls = self._collect_delivery(project)
+        files, missing, urls = self._collect_delivery_paths(project)
         if missing and not data_only and not allow_missing_attachments:
             raise DatasetPackageError("attachments_missing", "项目附件缺失，请补齐或明确选择仅数据包", 422, {"missing": missing})
         if data_only:
@@ -517,93 +576,200 @@ class DatasetPackageService:
         manifest['delivery_mode'] = (
             'data_only' if data_only else ('partial_assets' if missing else 'project_assets')
         )
-        manifest['attachments'] = attachments.manifest_for(files)
         manifest['local_web_urls'] = urls
         manifest['missing_attachments'] = missing
-        if len(payload) + sum(map(len, files.values())) > MAX_UNCOMPRESSED_BYTES - 1024 * 1024:
-            raise DatasetPackageError('package_too_large', '数据与附件超过 64 MB 限制', 413)
-        target = io.BytesIO()
-        with zipfile.ZipFile(target, "w", compression=zipfile.ZIP_DEFLATED) as archive:
-            manifest_bytes = _canonical_json(manifest)
-            integrity = {
-                "kind": PACKAGE_KIND,
-                "format_version": PACKAGE_FORMAT_VERSION,
-                "manifest_sha256": hashlib.sha256(manifest_bytes).hexdigest(),
-                "payload_sha256": hashlib.sha256(payload).hexdigest(),
-            }
-            archive.writestr(INTEGRITY_NAME, _canonical_json(integrity))
-            archive.writestr(MANIFEST_NAME, manifest_bytes)
-            archive.writestr(PAYLOAD_NAME, payload)
-            for path, data in files.items():
-                archive.writestr(path, data)
+
+        max_package = MAX_PACKAGE_BYTES
+        max_uncompressed = max(max_package, MAX_UNCOMPRESSED_BYTES)
+        estimated_uncompressed = len(payload) + sum(path.stat().st_size for path in files.values())
+        if estimated_uncompressed > max_uncompressed:
+            raise DatasetPackageError(
+                'package_too_large',
+                f'数据与附件解压后超过 {format_limit(max_uncompressed)} 限制',
+                413,
+            )
+
+        destination = Path(destination_path)
+        attachment_manifest = []
+        try:
+            with zipfile.ZipFile(
+                destination, "w", compression=zipfile.ZIP_DEFLATED, allowZip64=True
+            ) as archive:
+                uncompressed_total = len(payload)
+                archive.writestr(PAYLOAD_NAME, payload)
+                for arcname, source_path in sorted(files.items()):
+                    expected_size = source_path.stat().st_size
+                    info = zipfile.ZipInfo(arcname)
+                    info.compress_type = zipfile.ZIP_DEFLATED
+                    force_zip64 = expected_size >= zipfile.ZIP64_LIMIT - attachments.CHUNK_SIZE
+                    file_size = 0
+                    digest = hashlib.sha256()
+                    with archive.open(info, "w", force_zip64=force_zip64) as dest, source_path.open("rb") as src:
+                        while True:
+                            chunk = src.read(attachments.CHUNK_SIZE)
+                            if not chunk:
+                                break
+                            file_size += len(chunk)
+                            uncompressed_total += len(chunk)
+                            if uncompressed_total > max_uncompressed:
+                                raise DatasetPackageError(
+                                    'package_too_large',
+                                    f'数据与附件解压后超过 {format_limit(max_uncompressed)} 限制',
+                                    413,
+                                )
+                            digest.update(chunk)
+                            dest.write(chunk)
+                    attachment_manifest.append({
+                        'file': arcname,
+                        'size_bytes': file_size,
+                        'sha256': digest.hexdigest(),
+                    })
+                manifest['attachments'] = attachment_manifest
+                manifest_bytes = _canonical_json(manifest)
+                integrity = {
+                    "kind": PACKAGE_KIND,
+                    "format_version": PACKAGE_FORMAT_VERSION,
+                    "manifest_sha256": hashlib.sha256(manifest_bytes).hexdigest(),
+                    "payload_sha256": hashlib.sha256(payload).hexdigest(),
+                }
+                integrity_bytes = _canonical_json(integrity)
+                if uncompressed_total + len(manifest_bytes) + len(integrity_bytes) > max_uncompressed:
+                    raise DatasetPackageError(
+                        'package_too_large',
+                        f'数据与附件解压后超过 {format_limit(max_uncompressed)} 限制',
+                        413,
+                    )
+                archive.writestr(MANIFEST_NAME, manifest_bytes)
+                archive.writestr(INTEGRITY_NAME, integrity_bytes)
+
+            if destination.stat().st_size > max_package:
+                raise DatasetPackageError(
+                    'package_too_large',
+                    f'数据集包超过 {format_limit(max_package)} 限制',
+                    413,
+                )
+        except Exception:
+            try:
+                destination.unlink(missing_ok=True)
+            except OSError:
+                pass
+            raise
+
         name = _safe_download_stem(manifest["source"]["dataset_name"]) + PACKAGE_EXTENSION
-        return target.getvalue(), name, manifest
+        return name, manifest
+
+    def export_package(self, dataset_id, data_only=False, allow_missing_attachments=False):
+        fd, raw_path = tempfile.mkstemp(prefix="ontotwin-export-", suffix=PACKAGE_EXTENSION)
+        os.close(fd)
+        temp_path = Path(raw_path)
+        try:
+            name, manifest = self.export_package_to_file(
+                dataset_id,
+                temp_path,
+                data_only=data_only,
+                allow_missing_attachments=allow_missing_attachments,
+            )
+            return temp_path.read_bytes(), name, manifest
+        finally:
+            try:
+                temp_path.unlink(missing_ok=True)
+            except OSError:
+                pass
 
     @staticmethod
-    def _read_package(package_bytes):
-        if not isinstance(package_bytes, (bytes, bytearray)) or not package_bytes:
+    def _read_package(package_source):
+        max_package = MAX_PACKAGE_BYTES
+        max_uncompressed = max(max_package, MAX_UNCOMPRESSED_BYTES)
+        if isinstance(package_source, os.PathLike):
+            path = Path(package_source)
+            if not path.is_file():
+                raise DatasetPackageError("package_missing", "请选择数据集包")
+            package_size = path.stat().st_size
+            if package_size <= 0:
+                raise DatasetPackageError("package_missing", "请选择数据集包")
+        elif isinstance(package_source, (bytes, bytearray)):
+            if not package_source:
+                raise DatasetPackageError("package_missing", "请选择数据集包")
+            package_source = bytes(package_source)
+            package_size = len(package_source)
+        else:
             raise DatasetPackageError("package_missing", "请选择数据集包")
-        package_bytes = bytes(package_bytes)
-        if len(package_bytes) > MAX_PACKAGE_BYTES:
-            raise DatasetPackageError("package_too_large", "数据集包超过 64 MB 限制", 413)
+
+        if package_size > max_package:
+            raise DatasetPackageError(
+                "package_too_large",
+                f"数据集包超过 {format_limit(max_package)} 限制",
+                413,
+            )
         try:
-            archive = zipfile.ZipFile(io.BytesIO(package_bytes), "r")
+            archive = _open_zip(package_source)
         except (OSError, zipfile.BadZipFile) as exc:
             raise DatasetPackageError("package_unrecognized", "无法识别 OntoTwin 数据集包") from exc
+
         with archive:
             infos = archive.infolist()
             names = [item.filename for item in infos]
-            if len(names) != len(set(names)) or not {
+            name_set = set(names)
+            if len(names) != len(name_set) or not {
                 INTEGRITY_NAME, MANIFEST_NAME, PAYLOAD_NAME
-            }.issubset(set(names)):
+            }.issubset(name_set):
                 raise DatasetPackageError("package_layout_invalid", "数据集包内部结构无效")
             total = 0
             for info in infos:
                 if info.is_dir() or info.flag_bits & 0x1:
                     raise DatasetPackageError("package_layout_invalid", "数据集包包含不受支持的条目")
                 total += int(info.file_size)
-                if total > MAX_UNCOMPRESSED_BYTES:
-                    raise DatasetPackageError("package_expansion_too_large", "数据集包展开后超过限制", 413)
+                if total > max_uncompressed:
+                    raise DatasetPackageError(
+                        "package_expansion_too_large",
+                        f"数据集包展开后超过 {format_limit(max_uncompressed)} 限制",
+                        413,
+                    )
                 if info.compress_size and info.file_size > max(1024 * 1024, info.compress_size * 200):
                     raise DatasetPackageError("package_compression_suspicious", "数据集包压缩比例异常")
             try:
-                integrity_bytes = archive.read(INTEGRITY_NAME)
-                manifest_bytes = archive.read(MANIFEST_NAME)
-                payload_bytes = archive.read(PAYLOAD_NAME)
+                remaining = max_uncompressed
+                integrity_bytes = _read_zip_member_bounded(archive, INTEGRITY_NAME, remaining, max_uncompressed)
+                remaining -= len(integrity_bytes)
+                manifest_bytes = _read_zip_member_bounded(archive, MANIFEST_NAME, remaining, max_uncompressed)
+                remaining -= len(manifest_bytes)
+                payload_bytes = _read_zip_member_bounded(archive, PAYLOAD_NAME, remaining, max_uncompressed)
+                remaining -= len(payload_bytes)
+            except DatasetPackageError:
+                raise
             except (OSError, RuntimeError, zipfile.BadZipFile) as exc:
                 raise DatasetPackageError("package_integrity_failed", "数据集包无法完整读取") from exc
 
-        integrity = _json_with_unique_keys(integrity_bytes, "完整性信息")
-        if not isinstance(integrity, dict):
-            raise DatasetPackageError("package_integrity_failed", "数据集包完整性信息无效")
-        if (
-            integrity.get("kind") != PACKAGE_KIND
-            or integrity.get("format_version") not in (1, PACKAGE_FORMAT_VERSION)
-            or integrity.get("manifest_sha256") != hashlib.sha256(manifest_bytes).hexdigest()
-            or integrity.get("payload_sha256") != hashlib.sha256(payload_bytes).hexdigest()
-        ):
-            raise DatasetPackageError("package_integrity_failed", "数据集包完整性校验失败")
-        manifest = _json_with_unique_keys(manifest_bytes, "包清单")
-        if not isinstance(manifest, dict):
-            raise DatasetPackageError("manifest_invalid", "数据集包清单格式无效")
-        payload_meta = manifest.get("payload") or {}
-        if not isinstance(payload_meta, dict):
-            raise DatasetPackageError("package_integrity_failed", "数据集包载荷信息无效")
-        expected_hash = str(payload_meta.get("sha256") or "")
-        actual_hash = hashlib.sha256(payload_bytes).hexdigest()
-        if (
-            payload_meta.get("file") != PAYLOAD_NAME
-            or payload_meta.get("size_bytes") != len(payload_bytes)
-            or expected_hash != actual_hash
-        ):
-            raise DatasetPackageError("package_integrity_failed", "数据集包完整性校验失败")
-        project = _json_with_unique_keys(payload_bytes, "项目数据")
-        try:
-            with zipfile.ZipFile(io.BytesIO(package_bytes)) as archive:
-                attachments.validate(archive, manifest)
+            integrity = _json_with_unique_keys(integrity_bytes, "完整性信息")
+            if not isinstance(integrity, dict):
+                raise DatasetPackageError("package_integrity_failed", "数据集包完整性信息无效")
+            if (
+                integrity.get("kind") != PACKAGE_KIND
+                or integrity.get("format_version") not in (1, PACKAGE_FORMAT_VERSION)
+                or integrity.get("manifest_sha256") != hashlib.sha256(manifest_bytes).hexdigest()
+                or integrity.get("payload_sha256") != hashlib.sha256(payload_bytes).hexdigest()
+            ):
+                raise DatasetPackageError("package_integrity_failed", "数据集包完整性校验失败")
+            manifest = _json_with_unique_keys(manifest_bytes, "包清单")
+            if not isinstance(manifest, dict):
+                raise DatasetPackageError("manifest_invalid", "数据集包清单格式无效")
+            payload_meta = manifest.get("payload") or {}
+            if not isinstance(payload_meta, dict):
+                raise DatasetPackageError("package_integrity_failed", "数据集包载荷信息无效")
+            expected_hash = str(payload_meta.get("sha256") or "")
+            actual_hash = hashlib.sha256(payload_bytes).hexdigest()
+            if (
+                payload_meta.get("file") != PAYLOAD_NAME
+                or payload_meta.get("size_bytes") != len(payload_bytes)
+                or expected_hash != actual_hash
+            ):
+                raise DatasetPackageError("package_integrity_failed", "数据集包完整性校验失败")
+            project = _json_with_unique_keys(payload_bytes, "项目数据")
+            try:
+                attachments.validate(archive, manifest, max_total_bytes=remaining)
                 if manifest.get('delivery_mode') == 'project_assets':
                     required = {'attachments/' + path for path in attachments.referenced_files(project)}
-                    if not required.issubset(set(archive.namelist())):
+                    if not required.issubset(name_set):
                         raise ValueError('完整交付包缺少项目引用的附件')
                 elif manifest.get('delivery_mode') == 'partial_assets':
                     missing_set = {
@@ -615,10 +781,18 @@ class DatasetPackageService:
                         for path in attachments.referenced_files(project)
                         if path not in missing_set
                     }
-                    if not required.issubset(set(archive.namelist())):
+                    if not required.issubset(name_set):
                         raise ValueError('部分附件包缺少未声明丢失的附件')
-        except (ValueError, KeyError, TypeError, OSError, zipfile.BadZipFile) as exc:
-            raise DatasetPackageError('attachment_integrity_failed', str(exc), 422) from exc
+            except ValueError as exc:
+                if str(exc) == '附件展开后超过限制':
+                    raise DatasetPackageError(
+                        "package_expansion_too_large",
+                        f"数据集包展开后超过 {format_limit(max_uncompressed)} 限制",
+                        413,
+                    ) from exc
+                raise DatasetPackageError('attachment_integrity_failed', str(exc), 422) from exc
+            except (KeyError, TypeError, OSError, zipfile.BadZipFile) as exc:
+                raise DatasetPackageError('attachment_integrity_failed', str(exc), 422) from exc
         return manifest, project
 
     def _existing_names(self):
@@ -773,8 +947,11 @@ class DatasetPackageService:
                 return candidate
         raise DatasetPackageError("project_id_allocation_failed", "无法生成新的数据集身份", 500)
 
-    def import_package(self, package_bytes, target_name=None):
-        report, project, manifest = self._preflight(package_bytes)
+    def import_package(self, package_source, target_name=None):
+        report, project, manifest = self._preflight(package_source)
+        return self._commit_imported_project(report, project, manifest, target_name=target_name)
+
+    def _commit_imported_project(self, report, project, manifest, target_name=None):
         if report["blockers"]:
             raise DatasetPackageError(
                 "package_preflight_blocked",
@@ -862,6 +1039,8 @@ __all__ = [
     "DatasetPackageError",
     "DatasetPackageService",
     "MAX_PACKAGE_BYTES",
+    "MAX_UNCOMPRESSED_BYTES",
     "PACKAGE_EXTENSION",
     "PACKAGE_MIMETYPE",
+    "format_limit",
 ]

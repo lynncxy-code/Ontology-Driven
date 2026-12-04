@@ -261,12 +261,25 @@ void ATwinSceneManager::EnsureSceneId()
 
 // ── BeginPlay ────────────────────────────────────────────────────────────────
 
-void ATwinSceneManager::PostLoad()
+void ATwinSceneManager::ApplyDeploymentSettings()
 {
-    Super::PostLoad();
     BackendBaseUrl = OntoTwinConnectionContext::Setting(TEXT("BackendBaseUrl"), BackendBaseUrl);
     UEProjectId = OntoTwinConnectionContext::Setting(TEXT("UEProjectId"), UEProjectId);
     BoundProjectId = OntoTwinConnectionContext::Setting(TEXT("ProjectId"), BoundProjectId);
+}
+
+void ATwinSceneManager::PostLoad()
+{
+    Super::PostLoad();
+    ApplyDeploymentSettings();
+}
+
+// BUG-35: a manager newly dragged into a level shows and checks the configured backend
+// straight away, instead of the class default until the level is saved and reopened.
+void ATwinSceneManager::PostActorCreated()
+{
+    Super::PostActorCreated();
+    ApplyDeploymentSettings();
 }
 
 void ATwinSceneManager::BeginPlay()
@@ -274,9 +287,7 @@ void ATwinSceneManager::BeginPlay()
     // Customer releases can override serialized level defaults without rebuilding the map.
     // Resolve the backend before Super::BeginPlay(), because that starts actor components and
     // SceneInteractionManager immediately performs its first runtime projection request.
-    BackendBaseUrl = OntoTwinConnectionContext::Setting(TEXT("BackendBaseUrl"), BackendBaseUrl);
-    UEProjectId = OntoTwinConnectionContext::Setting(TEXT("UEProjectId"), UEProjectId);
-    BoundProjectId = OntoTwinConnectionContext::Setting(TEXT("ProjectId"), BoundProjectId);
+    ApplyDeploymentSettings();
     FString BackendBaseUrlOverride;
     const bool bHasBackendBaseUrlOverride = FParse::Value(
             FCommandLine::Get(),
@@ -1725,6 +1736,15 @@ void ATwinSceneManager::AddUEProjectHeaders(TSharedRef<IHttpRequest, ESPMode::Th
         HttpRequest->SetHeader(TEXT("X-OntoTwin-Project-Id"), BoundProjectId);
     }
     const UWorld* World = GetWorld();
+    // 4.7 OPT-16 (D44): the real map package path (PIE prefix removed), so the
+    // platform knows where a custom scene id lives. Identity stays the scene id.
+    const FString MapPath = UOntoTwinLevelSwitchSettings::MapPackageOf(World);
+    bool bAsciiMapPath = !MapPath.IsEmpty();
+    for (const TCHAR Ch : MapPath) bAsciiMapPath &= Ch >= 32 && Ch < 127;
+    if (bAsciiMapPath)
+    {
+        HttpRequest->SetHeader(TEXT("X-OntoTwin-Map-Path"), MapPath);
+    }
     HttpRequest->SetHeader(TEXT("X-OntoTwin-UE-Context"),
         World && World->WorldType == EWorldType::PIE ? TEXT("pie") :
         (World && World->WorldType == EWorldType::Editor ? TEXT("editor") : TEXT("runtime")));

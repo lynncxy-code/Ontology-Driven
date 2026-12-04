@@ -104,6 +104,11 @@ _discovered_lock = threading.RLock()
 _discovered_ue = {}  # ue_id -> {name, context, last_seen_epoch}
 
 
+def _map_path_header(request):
+    value = (request.headers.get("X-OntoTwin-Map-Path") or "").strip()
+    return value if value.startswith("/") and len(value) <= 512 and all(ord(ch) >= 32 for ch in value) else ""
+
+
 def observe_ue_project(request):
     """记录一次带 UE 身份的请求，供网页显示最近发现的工程。"""
     incoming = request_ue_project(request)
@@ -124,6 +129,8 @@ def observe_ue_project(request):
             "ue_project_id": ue_id,
             "ue_project_name": incoming.get("name") or ue_id,
             "scene_id": (incoming.get("scene_id") or "").strip(),
+            # OPT-16 (D44): the real map package path, so binding can record it.
+            "map_path": _map_path_header(request) or previous.get("map_path") or "",
             "context": context or previous.get('context') or "unknown",
             "last_seen_epoch": now,
         }

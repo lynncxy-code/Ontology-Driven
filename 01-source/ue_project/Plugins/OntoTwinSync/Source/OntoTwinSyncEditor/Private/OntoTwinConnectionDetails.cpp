@@ -63,17 +63,21 @@ void CheckBinding(TWeakObjectPtr<ATwinSceneManager> WeakManager, TSharedRef<FCon
                 FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(Response->GetContentAsString()), Json);
             FString Mode;
             bool bCanWrite = false;
+            FString BoundProject;
             if (Json.IsValid())
             {
                 Json->TryGetStringField(TEXT("mode"), Mode);
                 Json->TryGetBoolField(TEXT("can_write"), bCanWrite);
+                Json->TryGetStringField(TEXT("project_id"), BoundProject);
             }
             if (bOk && Response.IsValid() && Response->GetResponseCode() == 200 && Json.IsValid())
             {
                 const bool bBound = Mode == TEXT("matched") || Mode == TEXT("scene-matched") || Mode == TEXT("explicit");
+                // BUG-35: the level's own dataset is what requests actually use.
                 Status->Message = FText::FromString(bBound
-                    ? (bCanWrite ? TEXT("已绑定 · 可读写") : TEXT("已绑定 · 当前只读"))
-                    : TEXT("当前关卡未绑定，请在平台中配置项目与关卡绑定"));
+                    ? FString::Printf(TEXT("已绑定数据集 %s · %s"), *BoundProject,
+                        bCanWrite ? TEXT("可读写") : TEXT("当前只读"))
+                    : FString(TEXT("当前关卡未绑定，请在平台中配置项目与关卡绑定")));
             }
             else
             {
@@ -114,7 +118,7 @@ public:
                 .Text_Lambda([Value]() { return FText::FromString(Value()); })];
         };
         AddValue(TEXT("当前后台地址"), [WeakManager]() { return WeakManager.IsValid() ? WeakManager->BackendBaseUrl : FString(); });
-        AddValue(TEXT("平台项目 ID"), []() { return OntoTwinConnectionContext::Setting(TEXT("ProjectId")); });
+        AddValue(TEXT("默认项目 ID（未查到关卡绑定时使用）"), []() { return OntoTwinConnectionContext::Setting(TEXT("ProjectId")); });
         AddValue(TEXT("UE 工程 ID"), [WeakManager]() { return WeakManager.IsValid() ? WeakManager->UEProjectId : FString(); });
         AddValue(TEXT("UE 工程名称"), [WeakManager]() { return WeakManager.IsValid() ? WeakManager->UEProjectName : FString(); });
         AddValue(TEXT("实际关卡路径"), [WeakManager]()

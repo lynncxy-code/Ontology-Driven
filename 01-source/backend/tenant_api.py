@@ -1147,10 +1147,14 @@ def register_tenant_routes(app, project_store=None):
                 cur.execute("SELECT scene_id FROM ue_scene WHERE ue_project_id=%s AND stable_key=%s", (ue_project_id, stable_key))
                 row = cur.fetchone()
                 scene_id = row[0] if row else _id("scene")
+                # OPT-16 (D44): level_path holds a real map package path or
+                # nothing; a scene id sent here never overwrites a known path.
+                level_path = str(body.get("level_path") or "").strip()
+                level_path = level_path if level_path.startswith("/") else None
                 if row:
-                    cur.execute("UPDATE ue_scene SET display_name=%s,level_path=%s WHERE scene_id=%s", (body.get("display_name") or stable_key, body.get("level_path"), scene_id))
+                    cur.execute("UPDATE ue_scene SET display_name=%s,level_path=COALESCE(%s,level_path) WHERE scene_id=%s", (body.get("display_name") or stable_key, level_path, scene_id))
                 else:
-                    cur.execute("INSERT INTO ue_scene(scene_id,ue_project_id,stable_key,display_name,level_path) VALUES(%s,%s,%s,%s,%s)", (scene_id, ue_project_id, stable_key, body.get("display_name") or stable_key, body.get("level_path")))
+                    cur.execute("INSERT INTO ue_scene(scene_id,ue_project_id,stable_key,display_name,level_path) VALUES(%s,%s,%s,%s,%s)", (scene_id, ue_project_id, stable_key, body.get("display_name") or stable_key, level_path))
         return _json({"scene_id": scene_id, "ue_project_id": ue_project_id, "stable_key": stable_key})
 
     @app.post("/api/v4.8/bindings")

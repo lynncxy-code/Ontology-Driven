@@ -51,6 +51,9 @@ constexpr double StatusQueryTimeoutSeconds = 1.5;
 constexpr double SnapshotTimeoutSeconds = 1.0;
 constexpr double LoadingTimeoutSeconds = 120.0;
 constexpr double HoldBeforeOpenSeconds = 0.05;
+// D42: only enter the default level if the list arrives this soon after the
+// first map, so a slow backend never blacks out a user who already started.
+constexpr double AutoDefaultWindowSeconds = 15.0;
 
 #if !UE_BUILD_SHIPPING
 // ot.LevelSwitch.DebugShots 1: screenshots with UI while covered (developer evidence only).
@@ -60,6 +63,10 @@ TAutoConsoleVariable<int32> CVarLevelSwitchDebugShots(
 // ot.LevelSwitch.ForceMode cover|dissolve|fade: developer override of the web setting.
 TAutoConsoleVariable<FString> CVarLevelSwitchForceMode(
     TEXT("ot.LevelSwitch.ForceMode"), TEXT(""), TEXT("Developer override of the entry transition (empty = web setting)"));
+
+// ot.LevelSwitch.AutoDefault 1: also enter the default level in editor runs (D42 testing).
+TAutoConsoleVariable<int32> CVarLevelSwitchAutoDefault(
+    TEXT("ot.LevelSwitch.AutoDefault"), 0, TEXT("Enter the web page's default level in editor runs too (packaged builds always do)"));
 
 void DebugShot(int32 SwitchIndex, const TCHAR* Stage)
 {
@@ -253,7 +260,9 @@ void UOntoTwinLevelSwitchSubsystem::Deinitialize()
 
 bool UOntoTwinLevelSwitchSubsystem::HasLevels() const
 {
-    return !UOntoTwinLevelSwitchSettings::ResolvedLevels().IsEmpty();
+    const FString Current = UOntoTwinLevelSwitchSettings::MapPackageOf(CurrentWorld());
+    return PlatformLevels.ContainsByPredicate(
+        [&Current](const FOntoTwinLevelOption& Option) { return Option.Level.MapPackage != Current; });
 }
 
 UWorld* UOntoTwinLevelSwitchSubsystem::CurrentWorld() const
@@ -272,20 +281,8 @@ ATwinSceneManager* UOntoTwinLevelSwitchSubsystem::FindSceneManager() const
 TArray<FOntoTwinLevelOption> UOntoTwinLevelSwitchSubsystem::GetOptions() const
 {
     const FString Current = UOntoTwinLevelSwitchSettings::MapPackageOf(CurrentWorld());
-    TArray<FOntoTwinLevelOption> Result;
-    for (const FOntoTwinResolvedLevel& Level : UOntoTwinLevelSwitchSettings::ResolvedLevels())
-    {
-        FOntoTwinLevelOption Option;
-        Option.Level = Level;
-        Option.bCurrent = Level.MapPackage == Current;
-        if (const FStatus* Status = StatusBySceneId.Find(Level.SceneId))
-        {
-            Option.State = Status->State;
-            Option.ProjectName = Status->ProjectName;
-            Option.Transition = Status->Transition;
-        }
-        Result.Add(MoveTemp(Option));
-    }
+    TArray<FOntoTwinLevelOption> Result = PlatformLevels;
+    for (FOntoTwinLevelOption& Option : Result) Option.bCurrent = Option.Level.MapPackage == Current;
     return Result;
 }
 
@@ -302,9 +299,10 @@ FOntoTwinLevelOption UOntoTwinLevelSwitchSubsystem::OptionFor(const FString& Map
 
 FString UOntoTwinLevelSwitchSubsystem::CurrentLevelDisplayName() const
 {
-    FOntoTwinResolvedLevel Level;
     const FString Current = UOntoTwinLevelSwitchSettings::MapPackageOf(CurrentWorld());
-    if (UOntoTwinLevelSwitchSettings::FindByMapPackage(Current, Level)) return Level.DisplayName;
+    for (const FOntoTwinLevelOption& Option : PlatformLevels)
+        if (Option.Level.MapPackage == Current) return Option.Level.DisplayName;
+    if (!PlatformCurrentName.IsEmpty()) return PlatformCurrentName;   // bound but not switchable
     return FPackageName::GetShortName(Current);
 }
 
@@ -314,7 +312,7 @@ bool UOntoTwinLevelSwitchSubsystem::IsMapInProgram(const FString& MapPackage)
         && FPackageName::DoesPackageExist(MapPackage);
 }
 
-// ── binding status (read-only batch lookup, PRD 1.3) ────────────────
+// ── level list from the platform (OPT-16, PRD 1.2) ──────────────────
 
 void UOntoTwinLevelSwitchSubsystem::RefreshStatuses()
 {
@@ -326,42 +324,22 @@ void UOntoTwinLevelSwitchSubsystem::SendStatusQuery(TFunction<void()> OnDone)
     if (OnDone) QueryWaiters.Add(MoveTemp(OnDone));
     if (bQueryInFlight) return;
     ATwinSceneManager* Manager = FindSceneManager();
-    const TArray<FOntoTwinResolvedLevel> Levels = UOntoTwinLevelSwitchSettings::ResolvedLevels();
-    auto Fail = [this]()
+    if (!Manager || Manager->BackendBaseUrl.IsEmpty())
     {
-        for (TPair<FString, FStatus>& Pair : StatusBySceneId)
-            if (Pair.Value.State == EOntoTwinLevelBindingState::Querying) Pair.Value.State = EOntoTwinLevelBindingState::Unknown;
-        ++StatusGeneration;
+        // Offline: keep whatever list we had (PRD 1.2).
         TArray<TFunction<void()>> Waiters = MoveTemp(QueryWaiters);
         for (TFunction<void()>& Waiter : Waiters) Waiter();
-    };
-    if (!Manager || Levels.IsEmpty() || Manager->BackendBaseUrl.IsEmpty())
-    {
-        Fail();
         return;
     }
-    TArray<TSharedPtr<FJsonValue>> SceneIds;
-    for (const FOntoTwinResolvedLevel& Level : Levels)
-    {
-        SceneIds.Add(MakeShared<FJsonValueString>(Level.SceneId));
-        FStatus& Status = StatusBySceneId.FindOrAdd(Level.SceneId);
-        if (Status.State == EOntoTwinLevelBindingState::Unknown) Status.State = EOntoTwinLevelBindingState::Querying;
-    }
-    ++StatusGeneration;
-    const TSharedRef<FJsonObject> Body = MakeShared<FJsonObject>();
-    Body->SetArrayField(TEXT("scene_ids"), SceneIds);
-    FString Payload;
-    const TSharedRef<TJsonWriter<>> Writer = TJsonWriterFactory<>::Create(&Payload);
-    FJsonSerializer::Serialize(Body, Writer);
-
-    // Headers describe where UE really is now; the body lists candidates. The
-    // endpoint never records a UE observation (the web keeps showing this level).
+    // The UE identity headers (program, scene id, real map path) say where UE
+    // is now. The endpoint never records a UE observation, so the web keeps
+    // showing this level as the one UE is on.
     TSharedRef<IHttpRequest, ESPMode::ThreadSafe> Request = FHttpModule::Get().CreateRequest();
-    Request->SetURL(Manager->BackendBaseUrl + TEXT("/api/v2/scene-presentation/level-statuses"));
+    Request->SetURL(Manager->BackendBaseUrl + TEXT("/api/v2/scene-presentation/levels"));
     Request->SetVerb(TEXT("POST"));
     Request->SetHeader(TEXT("Content-Type"), TEXT("application/json"));
     Manager->AddUEProjectHeaders(Request);
-    Request->SetContentAsString(Payload);
+    Request->SetContentAsString(TEXT("{}"));
     Request->SetTimeout(StatusQueryTimeoutSeconds + 1.5f);
     const int32 Generation = ++QueryGeneration;
     const TWeakObjectPtr<UOntoTwinLevelSwitchSubsystem> WeakThis(this);
@@ -385,35 +363,121 @@ void UOntoTwinLevelSwitchSubsystem::OnStatusResponse(
         TSharedPtr<FJsonObject> Root;
         const TSharedRef<TJsonReader<>> Reader = TJsonReaderFactory<>::Create(Response->GetContentAsString());
         const TArray<TSharedPtr<FJsonValue>>* Items = nullptr;
-        if (FJsonSerializer::Deserialize(Reader, Root) && Root.IsValid() && Root->TryGetArrayField(TEXT("statuses"), Items))
+        if (FJsonSerializer::Deserialize(Reader, Root) && Root.IsValid() && Root->TryGetArrayField(TEXT("levels"), Items))
         {
+            TArray<FOntoTwinLevelOption> Levels;
             for (const TSharedPtr<FJsonValue>& Value : *Items)
             {
                 const TSharedPtr<FJsonObject> Item = Value.IsValid() ? Value->AsObject() : nullptr;
-                FString SceneId;
-                if (!Item.IsValid() || !Item->TryGetStringField(TEXT("scene_id"), SceneId)) continue;
-                FStatus& Status = StatusBySceneId.FindOrAdd(SceneId);
-                Status.State = Item->GetStringField(TEXT("binding_state")) == TEXT("bound")
-                    ? EOntoTwinLevelBindingState::Bound : EOntoTwinLevelBindingState::Unbound;
-                Item->TryGetStringField(TEXT("project_name"), Status.ProjectName);
+                FOntoTwinLevelOption Option;
+                if (!Item.IsValid() || !Item->TryGetStringField(TEXT("scene_id"), Option.Level.SceneId)) continue;
+                // D44: the platform's real map path; a custom scene id the platform
+                // has no path for yet falls back to the project settings.
+                Item->TryGetStringField(TEXT("map_path"), Option.Level.MapPackage);
+                FOntoTwinResolvedLevel Configured;
+                if (Option.Level.MapPackage.IsEmpty()
+                    && UOntoTwinLevelSwitchSettings::FindBySceneId(Option.Level.SceneId, Configured))
+                {
+                    Option.Level.MapPackage = Configured.MapPackage;
+                }
+                if (Option.Level.MapPackage.IsEmpty())
+                {
+                    LEVEL_LOG(Warning, "level scene=%s has no known map path yet; left out of the dropdown",
+                        *Option.Level.SceneId);
+                    continue;
+                }
+                if (Levels.ContainsByPredicate([&Option](const FOntoTwinLevelOption& Other)
+                    { return Other.Level.MapPackage == Option.Level.MapPackage; }))
+                {
+                    continue;
+                }
+                if (UOntoTwinLevelSwitchSettings::FindByMapPackage(Option.Level.MapPackage, Configured))
+                    Option.Level.PreviewImage = Configured.PreviewImage;
+                Item->TryGetStringField(TEXT("display_name"), Option.Level.DisplayName);
+                if (Option.Level.DisplayName.IsEmpty())
+                    Option.Level.DisplayName = FPackageName::GetShortName(Option.Level.MapPackage);
+                Item->TryGetStringField(TEXT("project_name"), Option.ProjectName);
+                Item->TryGetBoolField(TEXT("is_default"), Option.bDefault);
+                Option.State = EOntoTwinLevelBindingState::Bound;
                 const TSharedPtr<FJsonObject>* Transition = nullptr;
                 TSharedPtr<FJsonObject> TransitionObject;
                 if (Item->TryGetObjectField(TEXT("transition"), Transition) && Transition) TransitionObject = *Transition;
-                Status.Transition = ParseTransition(TransitionObject);
+                Option.Transition = ParseTransition(TransitionObject);
+                Levels.Add(MoveTemp(Option));
             }
+            PlatformLevels = MoveTemp(Levels);
+            PlatformCurrentName.Reset();
+            Root->TryGetStringField(TEXT("current_display_name"), PlatformCurrentName);
+            bListLoaded = true;
             bParsed = true;
+            LEVEL_LOG(Log, "level list: %d level(s), current=%s", PlatformLevels.Num(), *CurrentLevelDisplayName());
         }
     }
     if (!bParsed)
     {
-        LEVEL_LOG(Warning, "status lookup failed code=%d (dropdown shows 状态未知)",
-            Response.IsValid() ? Response->GetResponseCode() : 0);
+        // Keep the last list: a dropdown that was there stays usable (PRD 1.2).
+        LEVEL_LOG(Warning, "level list lookup failed code=%d (keeping the last list, %d level(s))",
+            Response.IsValid() ? Response->GetResponseCode() : 0, PlatformLevels.Num());
     }
-    for (TPair<FString, FStatus>& Pair : StatusBySceneId)
-        if (Pair.Value.State == EOntoTwinLevelBindingState::Querying) Pair.Value.State = EOntoTwinLevelBindingState::Unknown;
     ++StatusGeneration;
     TArray<TFunction<void()>> Waiters = MoveTemp(QueryWaiters);
     for (TFunction<void()>& Waiter : Waiters) Waiter();
+    if (bParsed) MaybeEnterDefaultLevel();
+}
+
+bool UOntoTwinLevelSwitchSubsystem::AutoDefaultAllowed()
+{
+#if WITH_EDITOR
+    // Editor runs (PIE and standalone started from the editor) stay on the map
+    // the artist opened, unless a developer asks for it (D42).
+    return CVarLevelSwitchAutoDefault.GetValueOnGameThread() != 0;
+#else
+    return true;
+#endif
+}
+
+void UOntoTwinLevelSwitchSubsystem::MaybeEnterDefaultLevel()
+{
+    if (bAutoDefaultDone) return;
+    bAutoDefaultDone = true;  // one try per program start, whatever happens below
+    if (!AutoDefaultAllowed())
+    {
+        LEVEL_LOG(Verbose, "default level: editor run, not switching");
+        return;
+    }
+    if (SwitchCount > 0 || Phase != EPhase::Idle) return;  // the user already switched
+    if (Now() - FirstMapTime > AutoDefaultWindowSeconds)
+    {
+        LEVEL_LOG(Log, "default level: list came %.1f s after start; staying (window %.0f s)",
+            Now() - FirstMapTime, AutoDefaultWindowSeconds);
+        return;
+    }
+    if (ATwinSceneManager* Manager = FindSceneManager())
+    {
+        const UTwinInteractionManagerComponent* Interaction = Manager->InteractionManager;
+        if (Manager->IsRuntimeEditModeActive() || (Interaction && Interaction->IsRoamingActive()))
+        {
+            LEVEL_LOG(Log, "default level: user is in F10 / roaming; staying");
+            return;
+        }
+    }
+    const FOntoTwinLevelOption* Default = PlatformLevels.FindByPredicate(
+        [](const FOntoTwinLevelOption& Option) { return Option.bDefault; });
+    const FString Current = UOntoTwinLevelSwitchSettings::MapPackageOf(CurrentWorld());
+    if (!Default || Default->Level.MapPackage == Current) return;
+    if (!IsMapInProgram(Default->Level.MapPackage))
+    {
+        // No dialog at start-up: just stay on the start map (PRD 1.2).
+        LEVEL_LOG(Warning, "default level %s is not in this program; staying on %s",
+            *Default->Level.MapPackage, *Current);
+        return;
+    }
+    LEVEL_LOG(Log, "default level: entering %s from %s", *Default->Level.MapPackage, *Current);
+    FromMap = Current;
+    TargetMap = Default->Level.MapPackage;
+    SwitchStart = Now();
+    bAutoDefaultSwitch = true;
+    StartTransition();
 }
 
 // ── switch flow (PRD 1.4) ───────────────────────────────────────────
@@ -527,7 +591,10 @@ void UOntoTwinLevelSwitchSubsystem::StartTransition()
     }
     const FOntoTwinLevelOption Target = OptionFor(TargetMap);
     // Unbound target: always fade (D19). Unknown (lookup failed): default fade too.
-    ActiveConfig = Target.State == EOntoTwinLevelBindingState::Bound ? Target.Transition : FOntoTwinLevelTransitionConfig();
+    // Entering the default level at start-up always uses fade (D42).
+    ActiveConfig = Target.State == EOntoTwinLevelBindingState::Bound && !bAutoDefaultSwitch
+        ? Target.Transition : FOntoTwinLevelTransitionConfig();
+    bAutoDefaultSwitch = false;
 #if !UE_BUILD_SHIPPING
     const FString Forced = CVarLevelSwitchForceMode.GetValueOnGameThread();
     if (!Forced.IsEmpty())
@@ -672,6 +739,9 @@ void UOntoTwinLevelSwitchSubsystem::OnPreLoadMap(const FString& MapName)
 
 void UOntoTwinLevelSwitchSubsystem::OnPostLoadMap(UWorld* World)
 {
+    // Every map (the start map too) fetches the list once its scene manager is up.
+    bListQueryPending = true;
+    if (FirstMapTime <= 0.0) FirstMapTime = Now();
     if (Phase != EPhase::Loading) return;
     // The overlay stays on the viewport across LoadMap (probe); re-add if a
     // host project cleared viewport widgets.
@@ -706,6 +776,22 @@ void UOntoTwinLevelSwitchSubsystem::FinishSwitch(const TCHAR* Reason)
 
 bool UOntoTwinLevelSwitchSubsystem::Tick(float)
 {
+    if (bListQueryPending && Phase == EPhase::Idle)
+    {
+        const UWorld* World = CurrentWorld();
+        const ATwinSceneManager* Manager = World && World->HasBegunPlay() ? FindSceneManager() : nullptr;
+        if (Manager && !Manager->BackendBaseUrl.IsEmpty())
+        {
+            if (FirstMapTime <= 0.0) FirstMapTime = Now();
+            bListQueryPending = false;
+            SendStatusQuery(nullptr);
+        }
+    }
+    if (!bAutoDefaultDone && FirstMapTime > 0.0 && Now() - FirstMapTime > AutoDefaultWindowSeconds)
+    {
+        bAutoDefaultDone = true;
+        LEVEL_LOG(Log, "default level: no level list within %.0f s; staying on the start map", AutoDefaultWindowSeconds);
+    }
     const double Elapsed = Now() - PhaseStart;
     switch (Phase)
     {
@@ -935,8 +1021,15 @@ UOntoTwinLevelSwitchSubsystem* SubsystemFor(UWorld* World)
     return UOntoTwinLevelSwitchSubsystem::Get(World);
 }
 
-FString ResolveMapArgument(const FString& Argument)
+FString ResolveMapArgument(const UOntoTwinLevelSwitchSubsystem* Self, const FString& Argument)
 {
+    if (Self)
+    {
+        for (const FOntoTwinLevelOption& Option : Self->GetOptions())
+            if (Option.Level.MapPackage == Argument || Option.Level.DisplayName == Argument
+                || Option.Level.SceneId == Argument || FPackageName::GetShortName(Option.Level.MapPackage) == Argument)
+                return Option.Level.MapPackage;
+    }
     for (const FOntoTwinResolvedLevel& Level : UOntoTwinLevelSwitchSettings::ResolvedLevels())
         if (Level.MapPackage == Argument || Level.DisplayName == Argument
             || FPackageName::GetShortName(Level.MapPackage) == Argument) return Level.MapPackage;
@@ -949,12 +1042,12 @@ FAutoConsoleCommandWithWorldAndArgs GLevelSwitchGo(
     FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
     {
         if (UOntoTwinLevelSwitchSubsystem* Self = SubsystemFor(World); Self && Args.Num() > 0)
-            Self->RequestSwitch(ResolveMapArgument(Args[0]));
+            Self->RequestSwitch(ResolveMapArgument(Self, Args[0]));
     }));
 
 // ot.LevelSwitch.Tour <rounds> [quit]: A->B->C round trips with screenshots after each arrival.
 FAutoConsoleCommandWithWorldAndArgs GLevelSwitchTour(
-    TEXT("ot.LevelSwitch.Tour"), TEXT("Round trips through every configured level: ot.LevelSwitch.Tour <switches> [quit]"),
+    TEXT("ot.LevelSwitch.Tour"), TEXT("Round trips through every level in the platform list: ot.LevelSwitch.Tour <switches> [quit]"),
     FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
     {
         const int32 Switches = Args.Num() > 0 ? FMath::Max(1, FCString::Atoi(*Args[0])) : 9;

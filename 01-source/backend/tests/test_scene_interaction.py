@@ -531,6 +531,65 @@ class SceneInteractionTestCase(unittest.TestCase):
             [item["path"] for item in partial_image.exception.errors],
         )
 
+    def test_project_without_published_frame_allows_ue_anchor_roaming(self):
+        def clear_frames(working):
+            working["frames"] = []
+
+        self.store.transact_active(clear_frames)
+        config = roaming_config()
+        config["route"].update({"enabled": False, "route_id": "", "auto_start": False})
+        config["spawn"] = {
+            "mode": "ue_anchor",
+            "anchor_id": "spawn.character.default",
+        }
+        saved = self.service.save_roaming(config, 0)
+        self.assertEqual(1, saved["revision"])
+        self.assertTrue(saved["config"]["enabled"])
+        self.assertEqual(
+            {"mode": "ue_anchor", "anchor_id": "spawn.character.default"},
+            saved["config"]["spawn"],
+        )
+        self.assertEqual("not_required", saved["calibration_state"]["state"])
+
+        runtime = self.service.runtime_projection({"mode": "matched"})
+        self.assertTrue(runtime["config"]["enabled"])
+        self.assertIsNone(runtime["blocked_reason"])
+        self.assertEqual(
+            {"mode": "ue_anchor", "anchor_id": "spawn.character.default"},
+            runtime["config"]["spawn_ue"],
+        )
+        self.assertEqual(
+            "spawn.character.default",
+            runtime["resources"]["spawn_anchor"]["ue_spawn_id"],
+        )
+
+    def test_project_with_only_draft_frame_allows_ue_anchor_and_rejects_bad_anchor(self):
+        def set_draft_frame(working):
+            for frame in working.get("frames") or []:
+                frame["status"] = "draft"
+
+        self.store.transact_active(set_draft_frame)
+        config = roaming_config()
+        config["route"].update({"enabled": False, "route_id": "", "auto_start": False})
+        config["spawn"] = {
+            "mode": "ue_anchor",
+            "anchor_id": "spawn.nonexistent",
+        }
+        with self.assertRaises(Exception) as bad_anchor:
+            self.service.save_roaming(config, 0)
+        self.assertIn(
+            "spawn.anchor_id",
+            [item["path"] for item in bad_anchor.exception.errors],
+        )
+
+        config["spawn"]["anchor_id"] = "spawn.character.default"
+        saved = self.service.save_roaming(config, 0)
+        self.assertTrue(saved["config"]["enabled"])
+        self.assertEqual(
+            {"mode": "ue_anchor", "anchor_id": "spawn.character.default"},
+            saved["config"]["spawn"],
+        )
+
     def test_enabled_route_with_empty_selection_is_invalid_not_manual(self):
         config = roaming_config()
         config["route"].update({"enabled": True, "route_id": ""})

@@ -229,6 +229,9 @@ _V2_PROJECTLESS_EXACT = {
     "/api/v2/presentation-library/catalog", "/api/v2/transforms",
     # 4.7 NEW-14：UE 在未绑定的关卡上也要能查下拉框里各关卡的绑定状态（只读）。
     "/api/v2/scene-presentation/level-statuses",
+    # 4.7 OPT-16：UE 下拉框的关卡名单。未绑定的地图上也要能查；
+    # 忽略工程里可能残留的旧 project_id（见下面 _PROJECT_ID_IGNORED）。
+    "/api/v2/scene-presentation/levels",
     # 预览型数据源读取发生在“我的数据集”尚未选定项目之前；最终发布
     # 仍必须携带显式 project_id。把预检和预览放在项目上下文之外，
     # 避免用户还没创建项目就被旧路由拦成 project_id_required。
@@ -250,6 +253,9 @@ _V2_UE_ASSET_PREFIX = "/api/v2/ue/assets/"
 # 写入路由自己逐行核对目标数据集的编辑权限（4.7 NEW-14 关卡切换配置页一次保存
 # 同一 UE 程序里多个数据集的转场）。守卫只要求对当前数据集有查看权限。
 _V2_ROW_AUTHORIZED_WRITES = {"/api/v2/scene-presentation/level-switch"}
+# 这些 UE 路由只看 UE 身份，不看请求里带的 project_id：工程里配了旧数据集编号时，
+# 未绑定的地图上不会因此被拦成 ue_project_mismatch。
+_PROJECT_ID_IGNORED = {"/api/v2/ue/binding_status", "/api/v2/scene-presentation/levels"}
 
 
 def _explicit_project_id():
@@ -272,7 +278,7 @@ def _bind_explicit_v2_project():
     """
     if not request.path.startswith("/api/v2/"):
         return None
-    pid = "" if request.path == "/api/v2/ue/binding_status" else _explicit_project_id()
+    pid = "" if request.path in _PROJECT_ID_IGNORED else _explicit_project_id()
     session_cookie = request.cookies.get("ontotwin_session") or request.headers.get("X-OntoTwin-Session")
     ue_id = request.headers.get("X-OntoTwin-UE-Project-Id") or ""
     # PostgreSQL is the 4.8 runtime.  The old JSON compatibility path may be

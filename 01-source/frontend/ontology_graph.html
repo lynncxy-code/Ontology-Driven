@@ -2667,7 +2667,8 @@
             const importBtn = document.getElementById('btn-confirm-dataset-package');
             panel.style.display = 'flex';
             document.getElementById('sub-panel-datasets').classList.add('dataset-package-active');
-            document.getElementById('dataset-package-file-name').textContent = `${file.name} · ${(file.size / 1024).toFixed(1)} KB`;
+            const sizeLabel = file.size >= 1024 * 1024 ? `${(file.size / (1024 * 1024)).toFixed(1)} MB` : `${(file.size / 1024).toFixed(1)} KB`;
+            document.getElementById('dataset-package-file-name').textContent = `${file.name} · ${sizeLabel}`;
             status.textContent = '正在预检；此时不会创建或修改数据集。';
             reportEl.innerHTML = '';
             importBtn.disabled = true;

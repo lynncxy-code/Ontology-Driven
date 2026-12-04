@@ -12,7 +12,7 @@ import zipfile
 from contextlib import nullcontext
 
 from . import attachments
-from .service import DatasetPackageService, DatasetPackageError, _canonical_json, _summary
+from .service import DatasetPackageService, DatasetPackageError, _canonical_json, _open_zip, _summary
 
 
 _RUNTIME_INSTANCE_KEYS = ('last_seen', 'last_seen_at', 'status')
@@ -78,15 +78,15 @@ class DeliveryPackageService(DatasetPackageService):
         (directory / 'project.json').write_bytes(_canonical_json(target))
         assets = attachments.project_dir(self.asset_root, target['id'])
         if assets.exists():
-            # collect validates links before copying.
-            attachments.collect(target, self.asset_root)
+            # Validate symlinks/escapes without loading attachment bytes into memory.
+            attachments.validate_directory(assets)
             shutil.copytree(assets, directory / 'assets')
         return directory
 
-    def import_delivery(self, package_bytes, target_name=None, target_id=None,
+    def import_delivery(self, package_source, target_name=None, target_id=None,
                         expected=None, stopped=False, origin='http://127.0.0.1:5000'):
         with getattr(self.store, '_lock', nullcontext()):
-            report, incoming, manifest = self._preflight(package_bytes)
+            report, incoming, manifest = self._preflight(package_source)
             if report['blockers']:
                 raise DatasetPackageError('package_preflight_blocked', '预检未通过', 422, report)
             old = None
@@ -108,7 +108,7 @@ class DeliveryPackageService(DatasetPackageService):
             backup = None
             try:
                 backup = self._backup(old) if old else None
-                with zipfile.ZipFile(io.BytesIO(package_bytes)) as archive:
+                with _open_zip(package_source) as archive:
                     attachments.install(archive, manifest, stage / 'assets')
                 if old:
                     new_id = target_id
@@ -125,7 +125,9 @@ class DeliveryPackageService(DatasetPackageService):
                 else:
                     callback, self.on_import = self.on_import, None
                     try:
-                        result = super().import_package(package_bytes, target_name)
+                        result = self._commit_imported_project(
+                            report, incoming, manifest, target_name=target_name
+                        )
                     finally:
                         self.on_import = callback
                     new_id = result['project_id']

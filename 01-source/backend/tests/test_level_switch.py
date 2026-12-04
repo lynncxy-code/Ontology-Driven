@@ -39,6 +39,10 @@ LEVELS = {
     "p_other_org": ("org2", "ue1", "other.level", "Other", "edit"),
     "p_other_ue": ("org1", "ue2", "standard.factory", "Factory", "edit"),
 }
+# OPT-16: project_id -> (factory id, factory / 区域 name); level_path per scene key.
+FACTORIES = {"p_factory": ("f_std", "标准工程"), "p_hall": ("f_std", "标准工程"), "p_blank": ("f_blank", "空地区域"),
+             "p_other_org": ("f_other", "别的公司"), "p_other_ue": ("f_std", "标准工程")}
+LEVEL_PATHS = {"standard.factory": "/Game/StandardScenes/Maps/Factory", "standard.blank": "standard.blank"}
 
 
 class FakeDirectory:
@@ -46,6 +50,8 @@ class FakeDirectory:
         self.store = store
         self.levels = dict(LEVELS)
         self.permission_calls = []
+        self.level_paths = dict(LEVEL_PATHS)
+        self.filled = []
 
     def _level_switch(self, pid):
         return (self.store.read_project(pid).get("scene_interactions") or {}).get("level_switch")
@@ -65,8 +71,30 @@ class FakeDirectory:
 
     def program_levels(self, ue_internal_id):
         return [{"scene_key": scene, "scene_name": name, "project_id": pid, "project_name": pid.upper(),
-                 "organization_id": org, "level_switch": self._level_switch(pid)}
+                 "organization_id": org, "level_switch": self._level_switch(pid),
+                 "factory_id": FACTORIES[pid][0], "factory_name": FACTORIES[pid][1],
+                 "level_path": self.level_paths.get(scene, "")}
                 for pid, (org, ue, scene, name, _) in self.levels.items() if ue == ue_internal_id]
+
+    def ue_levels(self, ue_key):
+        program = {"ueproj_standard": "ue1", "ueproj_other": "ue2"}.get(ue_key)
+        return self.program_levels(program) if program else []
+
+    def fill_level_path(self, ue_key, scene_key, map_path):
+        self.filled.append((ue_key, scene_key, map_path))
+        if not self.level_paths.get(scene_key, "").startswith("/"):
+            self.level_paths[scene_key] = map_path
+
+    def transact_projects(self, project_ids, updater):
+        # All-or-nothing like the PG store: work on copies, write only on success.
+        import copy as _copy
+        workings = {pid: _copy.deepcopy(self.store.read_project(pid)) for pid in project_ids}
+        result = updater(workings)
+        for pid, working in workings.items():
+            def put(target, value=working):
+                target["scene_interactions"] = value.get("scene_interactions")
+            self.store.transact_project(pid, put)
+        return result
 
     def permissions(self, project_ids):
         self.permission_calls.append(list(project_ids))
@@ -134,8 +162,9 @@ def test_page_lists_same_program_same_org_only(env):
     _, _, service, _ = env
     page = service.get_config("p_factory")
     assert page["state"] == "bound"
-    assert [row["project_id"] for row in page["rows"]] == ["p_factory", "p_blank", "p_hall"]
-    first = page["rows"][0]
+    # OPT-16: default first, then by display name; the current row is only marked.
+    assert [row["project_id"] for row in page["rows"]] == ["p_factory", "p_hall", "p_blank"]
+    first = next(row for row in page["rows"] if row["is_current"])
     assert first["is_current"] and first["level_name"] == "Factory" and first["can_edit"]
     assert first["revision"] == 0 and first["transition"] == default_transition()
     blank = next(row for row in page["rows"] if row["project_id"] == "p_blank")
@@ -159,7 +188,8 @@ def test_row_save_writes_target_dataset_only_and_bumps_own_revision(env):
     store, _, service, _ = env
     scene_before = store.read_project("p_hall")["scene_interactions"].get("revision")
     result = service.save_rows("p_factory", [{"project_id": "p_hall", "expected_revision": 0, "transition": COVER}])
-    assert result["results"] == [{"project_id": "p_hall", "status": "ok", "revision": 1, "transition": COVER}]
+    assert result["results"] == [{"project_id": "p_hall", "status": "ok", "revision": 1, "transition": COVER,
+                                  "participate": True, "display_name": ""}]
     assert level_switch_of(store, "p_hall") == {"transition": COVER, "revision": 1}
     assert level_switch_of(store, "p_factory") is None
     assert store.read_project("p_hall")["scene_interactions"].get("revision") == scene_before

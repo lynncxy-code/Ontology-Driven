@@ -165,6 +165,34 @@ class DeliveryTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "完整交付包"):
                     d.fetch_package("http://localhost", "ds", "ue")
 
+    def test_fetch_package_separates_compressed_and_uncompressed_limits(self):
+        self.assertEqual(512 * 1024 * 1024, d.MAX_PACKAGE)
+        self.assertEqual(2048 * 1024 * 1024, d.MAX_UNCOMPRESSED_PACKAGE)
+        payload = b'{"id":"ds"}'
+        asset = b'0\nSECTION\n' + b'A' * (128 * 1024)
+        manifest = {
+            "delivery_mode": "project_assets",
+            "source": {"dataset_id": "ds"},
+            "payload": {"sha256": d.hashlib.sha256(payload).hexdigest()},
+            "attachments": [{"file": "attachments/spatial_frames/plan.dxf", "sha256": d.hashlib.sha256(asset).hexdigest()}],
+        }
+        stream = io.BytesIO()
+        with zipfile.ZipFile(stream, "w", compression=zipfile.ZIP_DEFLATED) as z:
+            z.writestr("manifest.json", json.dumps(manifest))
+            z.writestr("project.json", payload)
+            z.writestr("attachments/spatial_frames/plan.dxf", asset)
+        pkg = stream.getvalue()
+        self.assertLess(len(pkg), 16 * 1024)
+        with patch.object(d, "datasets", return_value=[{"id": "ds", "bound_ue_project_id": "ue"}]), \
+             patch.object(d, "api_bytes", return_value=pkg):
+            with patch.object(d, "MAX_PACKAGE", 32 * 1024), \
+                 patch.object(d, "MAX_UNCOMPRESSED_PACKAGE", 256 * 1024):
+                self.assertEqual(pkg, d.fetch_package("http://localhost", "ds", "ue"))
+            with patch.object(d, "MAX_PACKAGE", 32 * 1024), \
+                 patch.object(d, "MAX_UNCOMPRESSED_PACKAGE", 64 * 1024):
+                with self.assertRaisesRegex(ValueError, "解压后超过"):
+                    d.fetch_package("http://localhost", "ds", "ue")
+
     def test_resource_revision_tracks_content_separately(self):
         before = d.plugin_info(self.plugin)
         (self.plugin / "Content").mkdir()

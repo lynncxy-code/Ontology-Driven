@@ -660,13 +660,26 @@
                     <div class="spawn-rule-copy"><strong><span class="dot dot-warn"></span> 默认路线不可用于出生</strong>{{ routeSpawnBlockMessage }}。请先在漫游路线中完成复核，或明确关闭路线后改用手动出生点；系统不会静默切换。</div>
                 </div>
                 <div v-else-if="catalogRouteActive" class="spawn-rule-status warn">
-                    <div class="spawn-rule-copy"><strong><span class="dot dot-warn"></span> UE 测试路线</strong>测试路线没有项目空间坐标，不能提供正式出生点。请在下方底图手动打点；运行后仍可由 UE 测试路线接管移动。</div>
+                    <div class="spawn-rule-copy"><strong><span class="dot dot-warn"></span> UE 测试路线</strong>测试路线没有项目空间坐标，不能提供正式出生点。{{ roamingFrames.length?'请在下方底图手动打点':'将使用下方 UE 关卡出生锚点出生' }}；运行后仍可由 UE 测试路线接管移动。</div>
+                </div>
+                <div v-else-if="anchorSpawnFallback" class="spawn-rule-status ok">
+                    <div class="spawn-rule-copy"><strong><span class="dot dot-ok"></span> UE 关卡出生锚点</strong>当前项目没有已发布空间底图，将直接使用 UE 关卡内预置的出生锚点开启漫游；发布底图后可改为底图打点或规划路线。</div>
                 </div>
                 <div v-else class="spawn-rule-status">
                     <div class="spawn-rule-copy"><strong>手动出生点</strong>当前未使用默认路线。选择一张已发布空间底图，单击放置人物；拖动箭头可调整朝向。</div>
                 </div>
 
-                <div v-if="manualSpawnRequired" class="spawn-map-row">
+                <div v-if="manualSpawnRequired && anchorSpawnFallback" class="spawn-map-row">
+                    <div class="form-row">
+                        <label class="label">UE 出生锚点</label>
+                        <select class="field" :value="roaming.draft.spawn?.mode==='ue_anchor'?roaming.draft.spawn.anchor_id:''" @change="roamingAnchorChanged">
+                            <option value="">选择 UE 出生锚点</option>
+                            <option v-for="item in roaming.catalog.spawn_anchors" :key="item.id" :value="item.id">{{ item.display_name }} · {{ item.id }}</option>
+                        </select>
+                    </div>
+                    <button class="btn btn-sm" @click="goCoordinateWorkbench">去发布空间底图</button>
+                </div>
+                <div v-else-if="manualSpawnRequired" class="spawn-map-row">
                     <div class="form-row">
                         <label class="label">空间底图</label>
                         <select class="field" :value="roaming.manualFrameId" :disabled="!roamingFrames.length" @change="roamingFrameChanged">
@@ -1095,6 +1108,7 @@ createApp({
         const manualSpawnRequired=computed(()=>Boolean(
             !roaming.draft.route?.enabled||!roaming.draft.route?.route_id||catalogRouteActive.value
         ));
+        const anchorSpawnFallback=computed(()=>Boolean(manualSpawnRequired.value&&!roamingFrames.value.length));
         const roamingCanvasFrame=computed(()=>{
             const frameId=routeProjectReady.value
                 ?(roaming.routePreview.route?.frame_id||selectedRoamingRoute.value?.frame_id)
@@ -1156,12 +1170,18 @@ createApp({
                 const source=roaming.routePreview.route?.waypoints?.[0]?.source_px;
                 return Array.isArray(source)?`路线起点 · 像素 ${Number(source[0]).toFixed(1)}, ${Number(source[1]).toFixed(1)}`:'正在读取路线起点';
             }
+            if(anchorSpawnFallback.value){
+                const anchorId=roaming.draft.spawn?.mode==='ue_anchor'?roaming.draft.spawn.anchor_id:'';
+                const anchor=roaming.catalog.spawn_anchors.find(item=>item.id===anchorId);
+                return anchorId?`UE 出生锚点 · ${anchor?.display_name||anchorId}`:'尚未选择 UE 出生锚点';
+            }
             const source=roaming.draft.spawn?.source_px||{};
             if(!hasFiniteNumber(source.x)||!hasFiniteNumber(source.y))return '尚未放置人物';
             return `像素 ${Number(source.x).toFixed(1)}, ${Number(source.y).toFixed(1)} · Yaw ${Number(roaming.draft.spawn.yaw_deg||0).toFixed(1)}°`;
         });
         const roamingCanvasFrameCaption=computed(()=>{
-            const frame=roamingCanvasFrame.value;if(!frame)return '未选择空间底图';
+            const frame=roamingCanvasFrame.value;
+            if(!frame)return anchorSpawnFallback.value?'无需空间底图（使用 UE 锚点）':'未选择空间底图';
             const ground=frame.floor_reference?.ue_ground_z_cm;
             return `${frame.name} · 第 ${frame.floor||1} 层 · UE 地面 ${hasFiniteNumber(ground)?Number(ground).toFixed(1)+' cm':'--'}`;
         });
@@ -1169,18 +1189,20 @@ createApp({
             if(routeSpawnBlocked.value)return '默认路线需要处理后才能预览，系统不会改用其他出生位置。';
             if(routeProjectReady.value&&roaming.routePreview.loading)return '正在读取路线与空间底图...';
             if(routeProjectReady.value&&roaming.routePreview.error)return roaming.routePreview.error;
-            if(!roamingFrames.value.length)return '当前项目没有已发布空间底图，请先在坐标标定工作台发布。';
+            if(!roamingFrames.value.length)return '当前使用 UE 关卡出生锚点，无需空间底图即可开启漫游；如需在底图上打点或规划路线，可前往坐标标定工作台发布。';
             if(!roamingCanvasFrame.value)return '请选择已发布空间底图。';
             return '空间底图读取失败，请刷新后重试。';
         });
         const calibrationLabel=computed(()=>{
             if(roaming.dirty&&hasFiniteNumber(roaming.draft.spawn?.source_px?.x))return '待保存验证';
             const state=roaming.context?.calibration_state?.state;
+            if(state==='not_required')return '无需底图';
             return {valid:'标定有效',needs_review:'需要复核',invalid:'标定不可用',missing:'未配置'}[state]||'未配置';
         });
         const calibrationDot=computed(()=>{
             if(roaming.dirty&&hasFiniteNumber(roaming.draft.spawn?.source_px?.x))return 'dot-warn';
             const state=roaming.context?.calibration_state?.state;
+            if(state==='not_required')return roaming.draft.enabled?'dot-ok':'dot-muted';
             return state==='valid'?'dot-ok':state==='needs_review'?'dot-warn':state==='invalid'?'dot-err':'dot-muted';
         });
         const runtimeStateLabel=computed(()=>{
@@ -1433,12 +1455,18 @@ createApp({
                     auto_route_speed_cm_s:Number(config.movement?.auto_route_speed_cm_s??180),
                     jump_height_cm:Number(config.movement?.jump_height_cm??80),
                 },
-                route:{
-                    enabled:config.route?.enabled!==false,
-                    route_id:config.route?.route_id||firstRoamingRouteId(),
-                    auto_start:config.route?.auto_start!==false,
-                    completion_mode:config.route?.completion_mode||'stop',
-                    takeover_enabled:config.route?.takeover_enabled!==false,
+                route:config.route?{
+                    enabled:config.route.enabled!==false,
+                    route_id:config.route.route_id||'',
+                    auto_start:config.route.auto_start!==false,
+                    completion_mode:config.route.completion_mode||'stop',
+                    takeover_enabled:config.route.takeover_enabled!==false,
+                }:{
+                    enabled:Boolean((roaming.context?.project_routes||[]).some(item=>item.review_state==='ready'&&item.enabled!==false)),
+                    route_id:(roaming.context?.project_routes||[]).find(item=>item.review_state==='ready'&&item.enabled!==false)?.id||'',
+                    auto_start:false,
+                    completion_mode:'stop',
+                    takeover_enabled:true,
                 },
             };
         }
@@ -1455,7 +1483,9 @@ createApp({
                 if(!item.allowed_skin_ids?.length)errors.push('至少允许一个皮肤');
                 if(!item.default_skin_id||!item.allowed_skin_ids.includes(item.default_skin_id))errors.push('默认皮肤必须位于允许皮肤中');
                 if(manualSpawnRequired.value){
-                    if(!hasCompleteImageSpawn(item.spawn))errors.push('请在已发布空间底图上放置人物出生点');
+                    if(anchorSpawnFallback.value){
+                        if(item.spawn?.mode!=='ue_anchor'||!item.spawn.anchor_id)errors.push('请选择 UE 出生锚点');
+                    }else if(!hasCompleteImageSpawn(item.spawn))errors.push('请在已发布空间底图上放置人物出生点');
                     else{
                         const frame=roamingFrames.value.find(entry=>entry.id===item.spawn.frame_id);
                         if(!frame)errors.push('人物出生点引用的空间底图已不存在');
@@ -1680,6 +1710,11 @@ createApp({
             }else validateRoamingDraft();
             loadRoamingFrameImage(frame);
         }
+        function roamingAnchorChanged(event){
+            const id=String(event?.target?.value||'').trim();
+            roaming.draft.spawn={mode:'ue_anchor',anchor_id:id};
+            markRoamingDirty();
+        }
         function roamingFrameChanged(event){
             const id=event?.target?.value||'';if(event?.target)event.target.value=roaming.manualFrameId;if(id===roaming.manualFrameId)return;const hasPoint=hasCompleteImageSpawn(roaming.draft.spawn);
             if(hasPoint){openModal({title:'切换空间底图',body:'切换后将清除当前手动出生点，需要在新底图上重新放置。',confirmText:'清除并切换',action:()=>applyRoamingFrameChange(id)});return}
@@ -1730,6 +1765,9 @@ createApp({
         function roamingPayload(){
             const result=clone(roaming.draft);
             if(!result.route?.route_id)result.route.enabled=false;
+            if(anchorSpawnFallback.value){
+                result.spawn={mode:'ue_anchor',anchor_id:result.spawn?.mode==='ue_anchor'?String(result.spawn.anchor_id||''):firstCatalogId('spawn_anchors')};
+            }
             if(routeProjectReady.value&&result.spawn?.mode==='image'&&!hasCompleteImageSpawn(result.spawn))delete result.spawn;
             return result;
         }
@@ -2093,12 +2131,12 @@ createApp({
         }
         init();
         return {
-            loading,saving,dirty,webDirty,environmentDirty,levelsDirty,feature,featureMeta,roaming,roamingCanvas,roamingFrames,roamingSkins,roamingRouteOptions,selectedRoamingRoute,routeProjectReady,catalogRouteActive,routeSpawnBlocked,routeSpawnBlockMessage,manualSpawnRequired,roamingPointCaption,roamingCanvasFrameCaption,roamingCanvasEmptyText,calibrationLabel,calibrationDot,runtimeStateLabel,cameraModeLabel,minimapStateLabel,minimapStateDot,degradedFeatureLabels,modal,mediaPolicy,
+            loading,saving,dirty,webDirty,environmentDirty,levelsDirty,feature,featureMeta,roaming,roamingCanvas,roamingFrames,roamingSkins,roamingRouteOptions,selectedRoamingRoute,routeProjectReady,catalogRouteActive,routeSpawnBlocked,routeSpawnBlockMessage,manualSpawnRequired,anchorSpawnFallback,roamingPointCaption,roamingCanvasFrameCaption,roamingCanvasEmptyText,calibrationLabel,calibrationDot,runtimeStateLabel,cameraModeLabel,minimapStateLabel,minimapStateDot,degradedFeatureLabels,modal,mediaPolicy,
             routeEditor,routeCanvas,routeNameInput,newRouteDraftVisible,currentRouteFrame,routeFloorZLabel,routeGroundZLabel,routeLevelLabel,selectedRoutePoint,narrationVoiceOptions,voiceOptionLabel,voiceDisplayName,effectiveRouteVoice,selectedNarrationSegments,narrationEstimatedTotal,narrationDefaultsValid,
             typeSearch,filteredTypes,templates,context,draft,selectedTypeRid,selectedInstanceId,previewInstanceId,scope,scopeText,overrideFields,batchIds,batchRestore,preview,previewLoading,previewError,toasts,statusLevels,statusLevelOptions,statusColorOptions,textSlots,currentRevision,
             qualityOptions,isPresentationLocked,requestedQualityLabel,presentationSourceText,previewGauge,
             goBack,closeModal,confirmModal,slotLabel,fieldsFor,templateChanged,hasOverride,isInherited,toggleOverride,togglePresentationOverride,restorePresentationInheritance,qualityChanged,metricsVisualChanged,bindingSourceChanged,mediaAutoplayChanged,mediaKindChanged,mediaPreviewLabel,markMediaPolicyDirty,toggleMediaHost,toggleMediaHttp,saveMediaPolicy,addMetric,removeMetric,syncMetricId,statusDot,selectType,selectInstance,setScope,markDirty,schedulePreview,attachCapability,requestSave,clearInstanceOverride,
-            markRoamingDirty,markRoamingDirtyAndDraw,selectRoamingCharacter,isRoamingSkinAllowed,toggleRoamingSkin,setDefaultRoamingSkin,roamingRouteEnabledChanged,roamingRouteChanged,goEditRoamingRoute,roamingFrameChanged,roamingCanonicalChanged,roamingPointerDown,roamingPointerMove,roamingPointerUp,roamingWheel,roamingZoom,roamingFitView,toggleRoamingGrid,refreshRoamingStatus,saveRoaming,
+            markRoamingDirty,markRoamingDirtyAndDraw,selectRoamingCharacter,isRoamingSkinAllowed,toggleRoamingSkin,setDefaultRoamingSkin,roamingRouteEnabledChanged,roamingRouteChanged,goEditRoamingRoute,roamingAnchorChanged,roamingFrameChanged,roamingCanonicalChanged,roamingPointerDown,roamingPointerMove,roamingPointerUp,roamingWheel,roamingZoom,roamingFitView,toggleRoamingGrid,refreshRoamingStatus,saveRoaming,
             routeStateLabel,routeStateDot,waypointRole,waypointNarrationLabel,narrationStateDot,goCoordinateWorkbench,routeFrameChanged,newRoute,selectRoute,selectRoutePoint,moveRoutePoint,removeRoutePoint,routePointerDown,routePointerMove,routePointerUp,routeWheel,routeZoom,routeFitView,toggleRouteGrid,toggleRouteSnap,toggleRouteOrtho,markRouteDirty,routeProfileInheritanceChanged,markNarrationDefaultsDirty,saveNarrationDefaults,pointNarrationEnabledChanged,narrationTextChanged,addNarrationBreak,clearNarrationBreaks,setNarrationTriggerRadius,saveRoute,generateSelectedNarration,setDefaultRoute,confirmDeleteRoute,
         };
     },

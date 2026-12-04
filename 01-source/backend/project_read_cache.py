@@ -56,6 +56,7 @@ NON_MUTATING_REQUESTS = frozenset({
     ("POST", "/api/v2/scene-interactions/runtime"),   # heartbeat (in-memory status)
     ("POST", "/api/v2/ue/assets/folders"),            # UE asset folder index file
     ("POST", "/api/v2/scene-presentation/level-statuses"),  # NEW-14 read-only lookup
+    ("POST", "/api/v2/scene-presentation/levels"),  # OPT-16 level list (only patches ue_scene.level_path)
 })
 
 _READ_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
@@ -68,6 +69,7 @@ WRITE_METHODS = (
     "persist_snapshot",          # OPT-08: shared low-level PG writer (staticmethod)
     "_soft_delete_absent_instances",
     "transact_project",
+    "transact_projects",         # OPT-16: default level moves two rows at once
     "transact_active",
     "transact_expected_active",
     "write_project",

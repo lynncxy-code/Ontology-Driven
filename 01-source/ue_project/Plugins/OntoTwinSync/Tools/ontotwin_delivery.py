@@ -23,8 +23,23 @@ import uuid
 import zipfile
 
 
+def _env_limit_bytes(name, default_mb):
+    raw = os.environ.get(name)
+    if raw is None or not str(raw).strip():
+        return default_mb * 1024 * 1024
+    try:
+        value = int(str(raw).strip())
+    except ValueError:
+        return default_mb * 1024 * 1024
+    return max(1, value) * 1024 * 1024
+
+
 SKIP_DIRS = {"Intermediate", "Saved", "DerivedDataCache", ".git", ".vs", "__pycache__"}
-MAX_PACKAGE = 512 * 1024 * 1024
+MAX_PACKAGE = _env_limit_bytes("ONTOTWIN_PACKAGE_MAX_MB", 512)
+MAX_UNCOMPRESSED_PACKAGE = max(
+    MAX_PACKAGE,
+    _env_limit_bytes("ONTOTWIN_PACKAGE_MAX_UNCOMPRESSED_MB", 2048),
+)
 
 
 def read_json(path):
@@ -122,17 +137,25 @@ def ensure_destination(destination, roots):
     return destination
 
 
-def api_bytes(base, route, limit=MAX_PACKAGE):
+def api_bytes(base, route, limit=None):
+    limit = MAX_PACKAGE if limit is None else limit
     parsed = urllib.parse.urlsplit(base)
     if parsed.scheme not in {"http", "https"} or not parsed.hostname or parsed.username or parsed.password:
         raise ValueError("后端地址必须是无用户名密码的 http(s) 地址")
     # Local backends must not accidentally go through the machine's HTTP proxy.
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({})) if parsed.hostname in {"localhost", "127.0.0.1", "::1"} else urllib.request.build_opener()
+    chunks = []
+    total = 0
     with opener.open(base.rstrip("/") + route, timeout=120) as response:
-        data = response.read(limit + 1)
-    if len(data) > limit:
-        raise ValueError("响应超过安全大小上限")
-    return data
+        while True:
+            chunk = response.read(min(1024 * 1024, limit + 1 - total))
+            if not chunk:
+                break
+            total += len(chunk)
+            if total > limit:
+                raise ValueError("响应超过安全大小上限")
+            chunks.append(chunk)
+    return b"".join(chunks)
 
 
 RELEASE_FILE = "OntoTwinRelease.json"
@@ -186,12 +209,14 @@ def fetch_package(base, dataset_id, ue_id):
     if len(matches) != 1 or matches[0].get("bound_ue_project_id") != ue_id:
         raise ValueError("所选数据集未绑定当前 UE 编号，停止导出。请在平台确认绑定关系。")
     data = api_bytes(base, "/api/v2/ontology/datasets/" + urllib.parse.quote(dataset_id, safe="") + "/package")
+    max_uncompressed = max(MAX_PACKAGE, MAX_UNCOMPRESSED_PACKAGE)
     with zipfile.ZipFile(io.BytesIO(data)) as archive:
-        if sum(info.file_size for info in archive.infolist()) > MAX_PACKAGE:
+        if sum(info.file_size for info in archive.infolist()) > max_uncompressed:
             raise ValueError("数据集包解压后超过安全大小限制")
         if archive.testzip() is not None:
             raise ValueError("数据集包校验失败")
-        manifest = json.loads(archive.read("manifest.json"))
+        manifest_bytes = archive.read("manifest.json")
+        manifest = json.loads(manifest_bytes)
         if manifest.get("delivery_mode") != "project_assets":
             raise ValueError("后端返回的不是包含附件的完整交付包，请先更新后端")
         if (manifest.get("source") or {}).get("dataset_id") != dataset_id:
@@ -199,8 +224,19 @@ def fetch_package(base, dataset_id, ue_id):
         payload = archive.read("project.json")
         if hashlib.sha256(payload).hexdigest() != (manifest.get("payload") or {}).get("sha256"):
             raise ValueError("数据集内容校验失败")
+        uncompressed_seen = len(manifest_bytes) + len(payload)
         for attachment in manifest.get("attachments", []):
-            if hashlib.sha256(archive.read(attachment["file"])).hexdigest() != attachment["sha256"]:
+            h = hashlib.sha256()
+            with archive.open(attachment["file"], "r") as handle:
+                while True:
+                    chunk = handle.read(1024 * 1024)
+                    if not chunk:
+                        break
+                    uncompressed_seen += len(chunk)
+                    if uncompressed_seen > max_uncompressed:
+                        raise ValueError("数据集包解压后超过安全大小限制")
+                    h.update(chunk)
+            if h.hexdigest() != attachment["sha256"]:
                 raise ValueError("数据集附件校验失败")
     return data
 

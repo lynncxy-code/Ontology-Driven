@@ -2,10 +2,13 @@
 import hashlib
 import os
 import re
+import shutil
 from urllib.parse import urlsplit, unquote, urljoin
 from pathlib import Path, PurePosixPath
 
 from spatial_assets.storage import DEFAULT_ASSET_ROOT
+
+CHUNK_SIZE = 1024 * 1024
 
 
 def safe_relative(value):
@@ -20,18 +23,66 @@ def project_dir(root, project_id):
     if '/' in project_id:
         raise ValueError('非法项目编号')
     root = Path(root).resolve()
-    target = (root / project_id).resolve()
+    raw_target = root / project_id
+    if raw_target.is_symlink():
+        raise ValueError('附件目录包含外部链接')
+    target = raw_target.resolve()
     if not target.is_relative_to(root):
         raise ValueError('项目目录越界')
     return target
 
 
+def _ensure_safe_member(directory, target):
+    """Reject symlinks along any path segment and ensure target stays inside directory."""
+    directory = Path(directory).resolve()
+    current = Path(target)
+    while True:
+        if current.is_symlink():
+            raise ValueError('附件目录包含外部链接')
+        if current == directory:
+            break
+        parent = current.parent
+        if parent == current:
+            raise ValueError('附件路径越界')
+        current = parent
+    if not target.resolve().is_relative_to(directory):
+        raise ValueError('附件路径越界')
+
+
+def validate_directory(directory):
+    """Validate that an existing project asset directory contains no symlinks or escapes."""
+    directory = Path(directory)
+    if directory.is_symlink():
+        raise ValueError('附件目录包含外部链接')
+    resolved = directory.resolve()
+    if not resolved.is_dir():
+        return
+    for entry in resolved.rglob('*'):
+        _ensure_safe_member(resolved, entry)
+
+
+def sha256_file(path):
+    """Stream-hash a file on disk without loading it into memory."""
+    digest = hashlib.sha256()
+    size = 0
+    with Path(path).open('rb') as handle:
+        while True:
+            chunk = handle.read(CHUNK_SIZE)
+            if not chunk:
+                break
+            size += len(chunk)
+            digest.update(chunk)
+    return size, digest.hexdigest()
+
+
 def referenced_files(project):
     refs = set()
     for frame in project.get('frames') or []:
+        if not isinstance(frame, dict):
+            continue
         for key in ('image', 'cad'):
             meta = frame.get(key) or {}
-            if meta.get('storage_name'):
+            if isinstance(meta, dict) and meta.get('storage_name'):
                 refs.add('spatial_frames/' + safe_relative(meta['storage_name']))
     for meta in ((project.get('scene_interactions') or {}).get('narration_assets') or {}).values():
         if isinstance(meta, dict) and meta.get('storage_name'):
@@ -39,30 +90,40 @@ def referenced_files(project):
     return refs
 
 
-def collect(project, root=DEFAULT_ASSET_ROOT):
+def collect_paths(project, root=DEFAULT_ASSET_ROOT):
+    """Collect project-owned referenced attachments and managed web bundles as Paths.
+
+    Deliberately excludes rebuildable caches (e.g. spatial_frames/type_scan_cache),
+    orphaned historical uploads, and unmanaged staging directories.
+    """
     directory = project_dir(root, project['id'])
     refs = referenced_files(project)
-    # Include project-owned images and web bundles without exporting another project.
-    if directory.is_dir():
-        for file in directory.rglob('*'):
-            if file.is_file():
-                if file.is_symlink() or not file.resolve().is_relative_to(directory):
-                    raise ValueError('附件目录包含外部链接')
-                refs.add(file.relative_to(directory).as_posix())
+    web_dir = directory / 'web'
+    if web_dir.exists() or web_dir.is_symlink():
+        _ensure_safe_member(directory, web_dir)
+        if web_dir.is_dir():
+            for entry in web_dir.rglob('*'):
+                _ensure_safe_member(directory, entry)
+                if entry.is_file():
+                    refs.add(entry.relative_to(directory).as_posix())
     files, missing = {}, []
     for relative in sorted(refs):
         file = directory / safe_relative(relative)
-        if not file.resolve().is_relative_to(directory):
-            raise ValueError('附件路径越界')
+        _ensure_safe_member(directory, file)
         if file.is_file():
-            files['attachments/' + relative] = file.read_bytes()
+            files['attachments/' + relative] = file
         else:
             missing.append(relative)
     return files, missing
 
 
-def collect_web(project, frontend_root):
-    """Snapshot local public pages and statically referenced dependencies only."""
+def collect(project, root=DEFAULT_ASSET_ROOT):
+    paths, missing = collect_paths(project, root=root)
+    return {name: path.read_bytes() for name, path in paths.items()}, missing
+
+
+def collect_web_paths(project, frontend_root):
+    """Snapshot local public pages and statically referenced dependencies as Paths."""
     root = Path(frontend_root).resolve()
     urls = set()
     def walk(value):
@@ -87,17 +148,20 @@ def collect_web(project, frontend_root):
             continue
         seen.add(path)
         relative = safe_relative(unquote(path).lstrip('/'))
-        file = (root / relative).resolve()
+        raw_file = root / relative
+        if raw_file.is_symlink():
+            missing.append('web/' + relative)
+            continue
+        file = raw_file.resolve()
         if not file.is_relative_to(root) or file.suffix.lower() not in allowed:
             missing.append('web/' + relative)
             continue
         if not file.is_file():
             missing.append('web/' + relative)
             continue
-        data = file.read_bytes()
-        files['attachments/web/' + relative] = data
+        files['attachments/web/' + relative] = file
         if file.suffix.lower() in {'.html', '.css', '.js', '.mjs'}:
-            text = data.decode('utf-8')
+            text = file.read_text(encoding='utf-8')
             # Public static resources, not APIs, dynamic expressions or remote URLs.
             candidates = re.findall(r'''(?:src|href)\s*=\s*["']([^"']+)|url\(\s*["']?([^\s)'";]+)|["'`](/[^"'`\s?]+\.(?:html|css|js|png|svg|woff2?))[?"'`]''', text)
             for group in candidates:
@@ -108,6 +172,11 @@ def collect_web(project, frontend_root):
                 if Path(resolved).suffix.lower() in allowed:
                     queue.append(resolved)
     return files, sorted(set(missing)), sorted(urls)
+
+
+def collect_web(project, frontend_root):
+    paths, missing, urls = collect_web_paths(project, frontend_root)
+    return {name: path.read_bytes() for name, path in paths.items()}, missing, urls
 
 
 def remap_project(project, source_id, target_id, manifest, ue_id='', origin='http://127.0.0.1:5000'):
@@ -166,22 +235,51 @@ def relocate_web(destination, target_id, source_id=''):
 
 
 def manifest_for(files):
-    return [{'file': name, 'size_bytes': len(data), 'sha256': hashlib.sha256(data).hexdigest()}
-            for name, data in sorted(files.items())]
+    entries = []
+    for name, source in sorted(files.items()):
+        if isinstance(source, os.PathLike):
+            size, digest = sha256_file(source)
+        else:
+            size = len(source)
+            digest = hashlib.sha256(source).hexdigest()
+        entries.append({'file': name, 'size_bytes': size, 'sha256': digest})
+    return entries
 
 
-def validate(archive, manifest):
+def validate(archive, manifest, max_total_bytes=None):
     items = manifest.get('attachments') or []
     expected = set()
     if not isinstance(items, list):
         raise ValueError('附件清单无效')
+    total_actual = 0
     for item in items:
+        if not isinstance(item, dict):
+            raise ValueError('附件清单条目无效')
         name = safe_relative(item['file'])
         if not name.startswith('attachments/') or name in expected:
             raise ValueError('附件清单路径无效或重复')
+        expected_size = item['size_bytes']
+        if isinstance(expected_size, bool) or not isinstance(expected_size, int) or expected_size < 0:
+            raise ValueError('附件大小无效')
+        expected_sha = item['sha256']
+        if not isinstance(expected_sha, str) or not expected_sha:
+            raise ValueError('附件校验值无效')
         expected.add(name)
-        data = archive.read(name)
-        if len(data) != item['size_bytes'] or hashlib.sha256(data).hexdigest() != item['sha256']:
+        size = 0
+        digest = hashlib.sha256()
+        with archive.open(name, 'r') as src:
+            while True:
+                chunk = src.read(CHUNK_SIZE)
+                if not chunk:
+                    break
+                size += len(chunk)
+                total_actual += len(chunk)
+                if size > expected_size:
+                    raise ValueError('附件完整性校验失败')
+                if max_total_bytes is not None and total_actual > max_total_bytes:
+                    raise ValueError('附件展开后超过限制')
+                digest.update(chunk)
+        if size != expected_size or digest.hexdigest() != expected_sha:
             raise ValueError('附件完整性校验失败')
     if set(archive.namelist()) != expected | {'manifest.json', 'project.json', 'integrity.json'}:
         raise ValueError('数据集包含未声明附件')
@@ -190,11 +288,12 @@ def validate(archive, manifest):
 def install(archive, manifest, destination):
     destination = Path(destination)
     destination.mkdir(parents=True, exist_ok=True)
+    resolved_destination = destination.resolve()
     for item in manifest.get('attachments') or []:
         relative = safe_relative(item['file']).removeprefix('attachments/')
         target = destination / relative
-        if not target.resolve().is_relative_to(destination.resolve()):
+        if not target.resolve().is_relative_to(resolved_destination):
             raise ValueError('附件目标越界')
         target.parent.mkdir(parents=True, exist_ok=True)
-        with target.open('xb') as handle:
-            handle.write(archive.read(item['file']))
+        with archive.open(item['file'], 'r') as src, target.open('xb') as handle:
+            shutil.copyfileobj(src, handle, CHUNK_SIZE)

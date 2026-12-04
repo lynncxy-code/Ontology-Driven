@@ -2,7 +2,9 @@
 以及给旧回收站路由用的组织／工厂范围。"""
 
 import os
+from pathlib import Path
 import shutil
+import tempfile
 
 from flask import request
 
@@ -193,10 +195,13 @@ def register_dataset_admin_routes(app, project_store, package_service,
         else:
             name = package_service._suggest_name(source["name"], existing)
         missing = []
+        fd, raw_temp = tempfile.mkstemp(prefix="ontotwin-copy-", suffix=".otdataset")
+        os.close(fd)
+        temp_package = Path(raw_temp)
         try:
             # 某张底图或附件缺失时，保留其余完好附件一并复制，并把缺失项如实告知用户。
-            data, _, manifest = package_service.export_package(
-                project_id, allow_missing_attachments=True
+            _, manifest = package_service.export_package_to_file(
+                project_id, temp_package, allow_missing_attachments=True
             )
             missing = list(manifest.get("missing_attachments") or [])
             # 归属由下面的 assign_copy 按源数据集明确写入；导入包自带的
@@ -207,12 +212,17 @@ def register_dataset_admin_routes(app, project_store, package_service,
                 names_fn, package_service.dataset_names = package_service.dataset_names, (lambda: list(existing))
                 try:
                     result = package_service.import_delivery(
-                        data, name, origin=request.host_url.rstrip("/"))
+                        temp_package, name, origin=request.host_url.rstrip("/"))
                 finally:
                     package_service.on_project_imported = hook
                     package_service.dataset_names = names_fn
         except DatasetPackageError as exc:
             raise _package_error(exc)
+        finally:
+            try:
+                temp_package.unlink(missing_ok=True)
+            except OSError:
+                pass
         new_id = result["project_id"]
         try:
             with pg.get_conn() as conn:

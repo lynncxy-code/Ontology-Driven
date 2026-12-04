@@ -12,6 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 os.environ['ONTOTWIN_STORE'] = 'json'
 from project_store import ProjectStore
 from dataset_package.delivery import DeliveryPackageService, digest
+from dataset_package import service as pkg_service
 from dataset_package.service import DatasetPackageError
 from dataset_package.api import register_dataset_package_routes
 from flask import Flask
@@ -217,3 +218,116 @@ class DeliveryTests(unittest.TestCase):
         self.assertTrue((self.dst_assets/original['id']/'spatial_frames/plan.png').exists())
         service.rollback(original['id'],stopped=True)
         self.assertEqual(before,store.read_project(original['id']))
+
+    def test_default_limits_and_env_parsing(self):
+        self.assertEqual(512 * 1024 * 1024, pkg_service.DEFAULT_MAX_PACKAGE_MB * 1024 * 1024)
+        self.assertEqual(2048 * 1024 * 1024, pkg_service.DEFAULT_MAX_UNCOMPRESSED_MB * 1024 * 1024)
+        self.assertEqual('512 MB', pkg_service.format_limit(512 * 1024 * 1024))
+        self.assertEqual('2 GB', pkg_service.format_limit(2048 * 1024 * 1024))
+        with patch.dict(os.environ, {'ONTOTWIN_TEST_LIMIT_MB': '1024'}):
+            self.assertEqual(1024 * 1024 * 1024, pkg_service._env_limit_bytes('ONTOTWIN_TEST_LIMIT_MB', 512))
+        with patch.dict(os.environ, {'ONTOTWIN_TEST_LIMIT_MB': 'invalid'}):
+            self.assertEqual(512 * 1024 * 1024, pkg_service._env_limit_bytes('ONTOTWIN_TEST_LIMIT_MB', 512))
+        with patch.dict(os.environ, {'ONTOTWIN_TEST_LIMIT_MB': '0'}):
+            self.assertEqual(1024 * 1024, pkg_service._env_limit_bytes('ONTOTWIN_TEST_LIMIT_MB', 512))
+
+    def test_excludes_type_scan_cache_orphans_and_staging_dirs(self):
+        src_dir = self.src_assets / 'source'
+        cache = src_dir / 'spatial_frames' / 'type_scan_cache'
+        cache.mkdir(parents=True)
+        (cache / 'frame-one_deadbeef.json').write_text('{"cached":true}', encoding='utf-8')
+        (src_dir / 'spatial_frames' / 'orphan_old.dxf').write_bytes(b'0\nSECTION\n' + b'X' * 4096)
+        staging = src_dir / 'migration_staging'
+        staging.mkdir()
+        (staging / 'dump.json').write_text('{"temp":1}', encoding='utf-8')
+
+        summary = self.exporter.export_summary('source')
+        self.assertEqual(4, summary['attachments']['count'])
+        package_path = self.root / 'scoped.otdataset'
+        _, manifest = self.exporter.export_package_to_file('source', package_path)
+        bundled = {item['file'] for item in manifest['attachments']}
+        self.assertIn('attachments/spatial_frames/plan.png', bundled)
+        self.assertNotIn('attachments/spatial_frames/orphan_old.dxf', bundled)
+        self.assertFalse(any('type_scan_cache' in name for name in bundled))
+        self.assertFalse(any('migration_staging' in name for name in bundled))
+        result = self.importer.import_delivery(package_path, 'ScopedCopy')
+        self.assertEqual(4, result['attachments_restored'])
+
+    def test_compressed_and_uncompressed_limits_are_enforced_independently(self):
+        p = self.source.read_project('source')
+        p['frames'].append({
+            'id': 'frame-cad',
+            'kind': 'cad',
+            'cad': {'storage_name': 'large.dxf'},
+        })
+        self.source.write_project('source', p)
+        # Highly compressible 256 KB text compresses to < 2 KB in ZIP.
+        (self.src_assets / 'source' / 'spatial_frames' / 'large.dxf').write_bytes(b'0\nSECTION\n' + b'A' * (256 * 1024))
+
+        with patch.object(pkg_service, 'MAX_PACKAGE_BYTES', 64 * 1024), \
+             patch.object(pkg_service, 'MAX_UNCOMPRESSED_BYTES', 512 * 1024):
+            pkg_path = self.root / 'compressible.otdataset'
+            _, manifest = self.exporter.export_package_to_file('source', pkg_path)
+            self.assertLess(pkg_path.stat().st_size, 64 * 1024)
+            self.assertGreater(sum(i['size_bytes'] for i in manifest['attachments']), 256 * 1024)
+            report = self.importer.preflight(pkg_path)
+            self.assertTrue(report['can_import'])
+
+        # Uncompressed limit exceeded on export removes partial file and returns 413 with dynamic message.
+        with patch.object(pkg_service, 'MAX_PACKAGE_BYTES', 64 * 1024), \
+             patch.object(pkg_service, 'MAX_UNCOMPRESSED_BYTES', 128 * 1024):
+            too_big = self.root / 'too-big-uncompressed.otdataset'
+            with self.assertRaises(DatasetPackageError) as caught:
+                self.exporter.export_package_to_file('source', too_big)
+            self.assertEqual(413, caught.exception.status)
+            self.assertEqual('package_too_large', caught.exception.code)
+            self.assertFalse(too_big.exists())
+
+        # Incompressible payload exceeding compressed MAX_PACKAGE_BYTES fails on export & HTTP upload.
+        (self.src_assets / 'source' / 'spatial_frames' / 'large.dxf').write_bytes(os.urandom(128 * 1024))
+        with patch.object(pkg_service, 'MAX_PACKAGE_BYTES', 64 * 1024), \
+             patch.object(pkg_service, 'MAX_UNCOMPRESSED_BYTES', 512 * 1024):
+            too_big_zip = self.root / 'too-big-zip.otdataset'
+            with self.assertRaises(DatasetPackageError) as caught:
+                self.exporter.export_package_to_file('source', too_big_zip)
+            self.assertEqual(413, caught.exception.status)
+            self.assertFalse(too_big_zip.exists())
+
+            app = Flask(__name__)
+            register_dataset_package_routes(app, self.target, asset_root=self.dst_assets)
+            client = app.test_client()
+            resp = client.post(
+                '/api/v2/ontology/dataset-packages/preflight',
+                data={'file': (io.BytesIO(b'X' * (70 * 1024)), 'huge.otdataset')},
+                content_type='multipart/form-data',
+            )
+            self.assertEqual(413, resp.status_code)
+            self.assertEqual('package_too_large', resp.get_json()['error'])
+
+    def test_streaming_http_export_sets_content_length_and_cleans_temp_file(self):
+        app = Flask(__name__)
+        svc = register_dataset_package_routes(app, self.source, asset_root=self.src_assets)
+        svc.frontend_root = str(self.root / 'frontend')
+        client = app.test_client()
+        created_paths = []
+        real_mkstemp = tempfile.mkstemp
+
+        def track_mkstemp(*args, **kwargs):
+            fd, path = real_mkstemp(*args, **kwargs)
+            created_paths.append(Path(path))
+            return fd, path
+
+        with patch('dataset_package.api.tempfile.mkstemp', side_effect=track_mkstemp):
+            response = client.get('/api/v2/ontology/datasets/source/package')
+            self.assertEqual(200, response.status_code)
+            body = response.get_data()
+            self.assertEqual(str(len(body)), response.headers.get('Content-Length'))
+            response.close()
+        self.assertTrue(created_paths)
+        for path in created_paths:
+            self.assertFalse(path.exists(), f'temp file leaked: {path}')
+
+    def test_new_copy_import_preflights_only_once(self):
+        with patch.object(self.importer, '_preflight', wraps=self.importer._preflight) as spy:
+            self.importer.import_delivery(self.package, 'SinglePreflightCopy')
+        self.assertEqual(1, spy.call_count)

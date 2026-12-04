@@ -1,17 +1,63 @@
 """Flask routes for dataset package preflight, import and export."""
 
+from contextlib import contextmanager
 import io
+import os
+from pathlib import Path
+import tempfile
 
 from flask import Blueprint, jsonify, request, send_file, send_from_directory
 from . import attachments
+from . import service as package_service_module
 
 from .service import (
     DatasetPackageError,
-    DatasetPackageService,
-    MAX_PACKAGE_BYTES,
+    PACKAGE_EXTENSION,
     PACKAGE_MIMETYPE,
 )
 from .delivery import DeliveryPackageService
+
+
+class _CleanupFileStream:
+    """Binary file stream that removes its backing temp file upon close."""
+
+    def __init__(self, path):
+        self._path = Path(path)
+        self._file = self._path.open("rb")
+        self._closed = False
+
+    def read(self, size=-1):
+        return self._file.read(size)
+
+    def seek(self, offset, whence=io.SEEK_SET):
+        return self._file.seek(offset, whence)
+
+    def tell(self):
+        return self._file.tell()
+
+    def readable(self):
+        return True
+
+    def seekable(self):
+        return True
+
+    def close(self):
+        if self._closed:
+            return
+        self._closed = True
+        try:
+            self._file.close()
+        finally:
+            try:
+                self._path.unlink(missing_ok=True)
+            except OSError:
+                pass
+
+    def __del__(self):
+        try:
+            self.close()
+        except Exception:
+            pass
 
 
 def register_dataset_package_routes(
@@ -39,14 +85,35 @@ def register_dataset_package_routes(
             payload["details"] = exc.details
         return jsonify(payload), exc.status
 
-    def uploaded_bytes():
+    @contextmanager
+    def staged_upload():
         upload = request.files.get("file")
         if upload is None or not upload.filename:
             raise DatasetPackageError("package_missing", "请选择 OntoTwin 数据集包")
-        data = upload.stream.read(MAX_PACKAGE_BYTES + 1)
-        if len(data) > MAX_PACKAGE_BYTES:
-            raise DatasetPackageError("package_too_large", "数据集包超过 64 MB 限制", 413)
-        return data
+        limit = package_service_module.MAX_PACKAGE_BYTES
+        fd, raw_path = tempfile.mkstemp(prefix="ontotwin-pkg-upload-", suffix=PACKAGE_EXTENSION)
+        temp_path = Path(raw_path)
+        try:
+            total = 0
+            with os.fdopen(fd, "wb") as handle:
+                while True:
+                    chunk = upload.stream.read(attachments.CHUNK_SIZE)
+                    if not chunk:
+                        break
+                    total += len(chunk)
+                    if total > limit:
+                        raise DatasetPackageError(
+                            "package_too_large",
+                            f"数据集包超过 {package_service_module.format_limit(limit)} 限制",
+                            413,
+                        )
+                    handle.write(chunk)
+            yield temp_path
+        finally:
+            try:
+                temp_path.unlink(missing_ok=True)
+            except OSError:
+                pass
 
     @blueprint.get("/api/v2/ontology/datasets/<dataset_id>/package-summary")
     def export_summary(dataset_id):
@@ -57,39 +124,70 @@ def register_dataset_package_routes(
 
     @blueprint.get("/api/v2/ontology/datasets/<dataset_id>/package")
     def export_package(dataset_id):
+        fd, raw_path = tempfile.mkstemp(prefix="ontotwin-pkg-export-", suffix=PACKAGE_EXTENSION)
+        os.close(fd)
+        temp_path = Path(raw_path)
+        stream = None
         try:
-            data, filename, _ = service.export_package(dataset_id, data_only=request.args.get('data_only') == '1')
-            return send_file(
-                io.BytesIO(data),
+            filename, _ = service.export_package_to_file(
+                dataset_id,
+                temp_path,
+                data_only=request.args.get('data_only') == '1',
+            )
+            file_size = temp_path.stat().st_size
+            stream = _CleanupFileStream(temp_path)
+            response = send_file(
+                stream,
                 mimetype=PACKAGE_MIMETYPE,
                 as_attachment=True,
                 download_name=filename,
                 max_age=0,
             )
+            response.headers["Content-Length"] = str(file_size)
+            return response
         except DatasetPackageError as exc:
+            if stream is not None:
+                stream.close()
+            else:
+                try:
+                    temp_path.unlink(missing_ok=True)
+                except OSError:
+                    pass
             return error_response(exc)
+        except Exception:
+            if stream is not None:
+                stream.close()
+            else:
+                try:
+                    temp_path.unlink(missing_ok=True)
+                except OSError:
+                    pass
+            raise
 
     @blueprint.post("/api/v2/ontology/dataset-packages/preflight")
     def preflight():
         try:
-            data = uploaded_bytes()
-            target = request.form.get('target_id')
-            return jsonify(service.target_preview(data, target) if target else service.preflight(data))
+            with staged_upload() as package_path:
+                target = request.form.get('target_id')
+                return jsonify(
+                    service.target_preview(package_path, target) if target else service.preflight(package_path)
+                )
         except DatasetPackageError as exc:
             return error_response(exc)
 
     @blueprint.post("/api/v2/ontology/dataset-packages/import")
     def import_package():
         try:
-            result = service.import_delivery(
-                uploaded_bytes(),
-                request.form.get("target_name"),
-                target_id=request.form.get('target_id') or None,
-                expected=request.form.get('expected'),
-                stopped=request.form.get('stopped') == 'true',
-                origin=request.host_url.rstrip('/'),
-            )
-            return jsonify(result), 201
+            with staged_upload() as package_path:
+                result = service.import_delivery(
+                    package_path,
+                    request.form.get("target_name"),
+                    target_id=request.form.get('target_id') or None,
+                    expected=request.form.get('expected'),
+                    stopped=request.form.get('stopped') == 'true',
+                    origin=request.host_url.rstrip('/'),
+                )
+                return jsonify(result), 201
         except DatasetPackageError as exc:
             return error_response(exc)
 
